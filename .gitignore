@@ -1,0 +1,24 @@
+# Build outputs & release archives
+dist/
+build/
+*.dll
+*.exe
+*.zip
+*.pdb
+*.mdb
+
+# Game & local backups (never commit copyrighted game files)
+ChinesePatchBackup/
+Feed and Grow_Data/
+SavesDir/
+Settings/
+output_log.txt
+ChinesePatchCommand.txt
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+__pycache__/
+*.pyc
