@@ -175,7 +175,7 @@ Join match failed=加入对局失败
 Ecosystem has been reset.=生态系统已重置。
 Could not authorize you with Steam servers.=无法通过 Steam 服务器验证授权。
 Restart nessesary=需要重启游戏
-You need to have the Steam Client running and be logged on. \n\n SteamAPI.Init() == FALSE=请确保 Steam 客户端正在运行并已登录。\n\nSteamAPI.Init() == FALSE
+You need to have the Steam Client running and be logged on. \n\n SteamAPI.Init() \=\= FALSE=请确保 Steam 客户端正在运行并已登录。\n\nSteamAPI.Init() \=\= FALSE
 r:^Attempting to connect to:\n(.+)$=正在尝试连接到：\n$1
 r:^Couldn't connect to:\n(.+)$=无法连接到：\n$1
 r:^Couldn't connect to:(.+)$=无法连接到：$1
@@ -186,7 +186,7 @@ r:^ERROR: (.+)$=错误：$1
 # 设置与服务器问号提示框
 Universal Plug and Play=通用即插即用（UPnP）
 Technology that allows you to forward\nrequired ports to your computer. It's\nnot reliable as it works only on some\nrouters. You might still need to open\nports manualy.=可自动将所需端口转发到你的电脑，但仅部分路由器支持且不够稳定，你仍可能需要手动开启端口转发。
-A technique increasing performance by decreasing the workload.\n( low = better performance, but movement may appear more shaky in distnace )\n( high = worse performence, but smoother movement )=通过降低远景计算量来提升性能的技术。\n（低 = 性能更好，但远处移动可能略显抖动）\n（高 = 性能消耗更大，但移动更流畅）
+A technique increasing performance by decreasing the workload.\n( low \= better performance, but movement may appear more shaky in distnace )\n( high \= worse performence, but smoother movement )=通过降低远景计算量来提升性能的技术。\n（低 \= 性能更好，但远处移动可能略显抖动）\n（高 \= 性能消耗更大，但移动更流畅）
 Allow herbivore play=允许游玩草食生物
 Let's players to play as herbivores.=允许玩家选择草食生物游玩。
 Allows or disables bots to spawn\nas this creature.\n\n( note - disabling this does not\ndespawn bots that have already\nbeen spawned )=允许或禁止电脑玩家以此生物生成。\n\n（注意：关闭此项不会清除已经生成的电脑玩家）

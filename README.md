@@ -2,23 +2,23 @@
 
 [![Game Version](https://img.shields.io/badge/Game%20Version-early%20access%20v.%200.14.3%2F3-blue)](https://store.steampowered.com/app/429050/Feed_and_Grow_Fish/)
 [![Unity](https://img.shields.io/badge/Unity-5.4.6f3%20(64--bit%20Mono)-lightgrey)](#适配版本与校验基线)
-[![Translations](https://img.shields.io/badge/Translations-751%20entries-brightgreen)](#汉化覆盖范围)
+[![Translations](https://img.shields.io/badge/Translations-752%20entries-brightgreen)](#汉化覆盖范围)
 [![License](https://img.shields.io/badge/License-MIT-green)](LICENSE)
 
 面向 **Steam 版《Feed and Grow: Fish》** 的离线开源简体中文汉化项目，采用 **`XUnity.AutoTranslator (ReiPatcher 5.3.0 独立加载)` + 专用中文运行库 `FeedGrowChineseRuntime` + 离线人工校对词典** 方案。
 
 > **为什么不用常见的 BepInEx + 仅 UGUI 钩子？**
 > 1. 本游戏基于旧版 Unity `5.4.6f3`（64 位 Mono），实测 BepInEx 5.4.22 在插件初始化阶段会反复崩溃，改用 XUnity 官方 ReiPatcher 独立补丁后稳定运行。
-> 2. 游戏主菜单与绝大部分 UI 使用 2D Toolkit 的 **`tk2dTextMesh`** 位图字体而非标准 UGUI `Text`；专用运行库在不修改原英文逻辑文本的前提下，通过局部锚点对齐的动态中文字体覆盖层实现清晰粗体显示、自动换行、颜色高亮实时同步及 Tooltip 自适应黑框修复。
+> 2. 游戏主菜单与绝大部分 UI 使用 2D Toolkit 的 **`tk2dTextMesh`** 位图字体而非标准 UGUI `Text`；专用运行库在不修改原英文逻辑文本的前提下，通过局部锚点对齐的动态中文字体覆盖层实现清晰粗体显示、自动换行、颜色高亮同步及 Tooltip 自适应黑框修复。
 
 ---
 
 ## 适配版本与校验基线
 
 > [!IMPORTANT]
-> **当前实机完整验证的游戏版本为 Steam 抢先体验版：`early access - v. 0.14.3/3`**（以游戏主菜单右下角显示为准，Unity `5.4.6f3` 64 位 Mono）。
+> **当前完整验证基线为 Steam 抢先体验版：`early access - v. 0.14.3/3`**（以游戏主菜单右下角显示为准，Unity `5.4.6f3` 64 位 Mono）。
 >
-> 若游戏未来经 Steam 更新导致程序集变动，安装脚本会自动检测哈希并提示风险，且不会覆盖你原有的游戏备份；请优先备份或等待本项目同步更新。
+> 安装脚本会同时校验下表全部三个游戏文件的 SHA-256，并在修改前建立按版本隔离的备份（`ChinesePatchBackup/backups/<时间戳>_<哈希>/`）。若未来 Steam 更新游戏导致程序集变动，安装器会明确提示风险，卸载器也会拒绝将旧版备份覆盖到新版游戏。
 
 | 原版游戏文件 | 已验证原版 SHA-256 |
 | --- | --- |
@@ -28,7 +28,7 @@
 
 ---
 
-## 实机效果预览
+## 实机效果预览（v1.0.0 实机截图）
 
 | 主菜单 | 图像设置 |
 | :---: | :---: |
@@ -44,16 +44,17 @@
 
 ---
 
-## 汉化覆盖范围（751 条唯一词条，0 重复键）
+## 汉化覆盖范围（752 条词典记录，持续校对中）
 
-- **界面与设置**（[Interface.txt](AutoTranslator/Translation/zh-CN/Text/Interface.txt)）：主菜单、操作/图像/显示/声音设置、键盘键位、地图/模式/难度、多人游戏与服务器设置、所有问号 Tooltip 提示、护甲/攻击加成机制说明、对局 HUD、暂停菜单、摄影/观战模式 UI。
-- **生物、介绍与技能**（[FishNames.txt](AutoTranslator/Translation/zh-CN/Text/FishNames.txt)）：100+ 鱼类/幼鱼/螃蟹/首领与活动生物名称、全部 9 种生存鱼类卡片介绍、全部 38+ 被动/主动/终极技能与状态名称及详细说明。
-- **成就、任务与动态提示**（[Achievements.txt](AutoTranslator/Translation/zh-CN/Text/Achievements.txt)）：全部成就标题与解锁条件、全部生存模式任务与成长阶段、孵化/死亡/重生倒计时与联机动态提示。
+- **界面与设置**（[Interface.txt](AutoTranslator/Translation/zh-CN/Text/Interface.txt)）：主菜单、操作/图像/显示/声音设置、键盘键位、地图/模式/难度、多人游戏与服务器设置、常见问号 Tooltip 提示、护甲/攻击加成机制说明、对局 HUD、暂停菜单、摄影/观战模式 UI。
+- **生物、介绍与技能**（[FishNames.txt](AutoTranslator/Translation/zh-CN/Text/FishNames.txt)）：已收录的 100+ 鱼类/幼鱼/螃蟹/首领与活动生物名称、生存鱼类卡片介绍、被动/主动/终极技能与状态名称及详细说明。
+- **成就、任务与动态提示**（[Achievements.txt](AutoTranslator/Translation/zh-CN/Text/Achievements.txt)）：已收录的成就标题与解锁条件、生存模式任务与成长阶段、孵化/死亡/重生倒计时与联机动态提示。
 - **运行库特性**（[FeedGrowChineseRuntime.cs](src/FeedGrowChineseRuntime.cs)）：
-  - 基于 `tk2dFontData` 真实字符高度计算统一字号（微软雅黑 Bold 64pt），告别按钮忽大忽小与文字重叠。
+  - 基于 `tk2dFontData` 真实字符高度计算统一字号，支持从 `AutoTranslator/Config.ini` 的 `OverrideFont` 自定义字体并进行中文字形可用性检查。
   - 原生局部 `TextAnchor` 对齐与中文标点避头尾自动换行。
-  - 每帧零分配同步悬停高亮/淡入淡出颜色、层级与文本变化，场景切换自动清理失效对象。
-  - 通过 `Harmony` 修复 `BoundsFittingSlicedSprite.RecalculateBounds` 空引用异常，Tooltip 背景框自动贴合中文尺寸。
+  - 常规覆盖层同步尽量减少每帧开销，全场景扫描改为帧率无关的定时轮询（每 `0.15s` 一次，切场景立即扫描），并保留原渲染器隐藏状态。
+  - 通过 `Harmony`（含延迟重试）对包含中文覆盖层或空网格的 `BoundsFittingSlicedSprite.RecalculateBounds` 进行针对性保护，避免误干扰非汉化 UI。
+  - 支持两级有界 FIFO 动态翻译缓存、用户自定义词典覆盖（如 `UserCustom.txt`）与词典热更新。
   - 纯离线运行，不联网调用任何翻译 API，不包含任何测试/作弊钩子。
 
 ---
@@ -62,38 +63,51 @@
 
 ### 方式一：一键安装（推荐）
 
-1. 前往本仓库右侧 [**Releases**](../../releases) 下载最新压缩包（例如 `FeedAndGrowFish-CN-v1.0.0-game-v0.14.3-3.zip`）并解压到任意目录。
+1. 前往本仓库右侧 [**Releases**](../../releases) 下载发布压缩包并解压（支持解压到任意目录，也支持直接解压在游戏根目录）。
 2. **确认已关闭游戏**，双击运行 **`安装汉化.cmd`**。
-3. 脚本会自动探测 Steam 游戏目录（也可手动粘贴你的游戏根目录，如 `C:\Program Files (x86)\Steam\steamapps\common\Feed and Grow Fish`）：
-   - 自动校验游戏版本并备份原始 `Assembly-CSharp.dll` 与 `UnityEngine.dll` 到游戏目录的 `ChinesePatchBackup\pre-reipatcher\`；
-   - 自动下载官方 MIT 开源组件 [XUnity.AutoTranslator-ReiPatcher-5.3.0.zip](https://github.com/bbepis/XUnity.AutoTranslator/releases/download/v5.3.0/XUnity.AutoTranslator-ReiPatcher-5.3.0.zip) 并完成独立加载补丁（如国内网络访问 GitHub 较慢，可提前下载该 zip 放在 `安装汉化.cmd` 同级目录，脚本会自动识别本地离线包）；
-   - 自动部署 `FeedGrowChineseRuntime.dll`、词典文件，并以幂等方式注入启动入口。
+3. 安装脚本会执行以下事务式流程（任一步骤失败会自动回滚）：
+   - 自动探测 Steam 游戏目录（或手动粘贴游戏根目录，如 `C:\Program Files (x86)\Steam\steamapps\common\Feed and Grow Fish`；显式指定错误路径时不会静默改装其他目录）；
+   - 校验全部三个游戏基准文件的 SHA-256，并在 `ChinesePatchBackup\backups\` 下建立按版本隔离的备份；
+   - 自动下载官方 MIT 开源组件 [XUnity.AutoTranslator-ReiPatcher-5.3.0.zip](https://github.com/bbepis/XUnity.AutoTranslator/releases/download/v5.3.0/XUnity.AutoTranslator-ReiPatcher-5.3.0.zip)（如国内网络访问较慢，可提前下载放在 `安装汉化.cmd` 同级目录离线使用），**强制校验其 SHA-256** 后运行 Setup 并自动以仅补丁模式执行 `ReiPatcher.exe` 完成 `UnityEngine.dll` 补丁与验真；
+   - 若发布包内置预编译 `FeedGrowChineseRuntime.dll` 则直接部署，否则自动调用 Windows 自带 `.NET Framework 4.x csc.exe` 基于本机游戏程序集从源码编译；
+   - 部署离线配置与官方词典（**保留**已有的 `_AutoGeneratedTranslations.txt`、其他语言目录及 `UserCustom.txt`），读取实际 DLL 版本号以幂等方式注入启动入口，并生成安装清单 `ChinesePatchBackup\install-manifest.json`。
 4. 安装完成后正常从 Steam 启动游戏即可。
 
 ### 卸载与恢复原版
 
-- **关闭游戏**后，双击游戏根目录中的 **`卸载汉化.cmd`** 即可自动恢复原始 `Assembly-CSharp.dll` 与 `UnityEngine.dll` 并清理所有新增汉化组件（`ChinesePatchBackup` 会保留以防万一）。
+- **关闭游戏**后，双击游戏根目录中的 **`卸载汉化.cmd`**。
+- 卸载程序会依据 `ChinesePatchBackup\install-manifest.json`：
+  - 先校验游戏是否被 Steam 更新，避免将旧版备份误覆盖到新版游戏；
+  - 逐一校验备份文件哈希后恢复本次安装覆盖的文件（包括 `Assembly-CSharp.dll`、`UnityEngine.dll` 及可能被覆盖的其他 MOD 原文件）；
+  - 仅清理本次安装新增的汉化组件与空目录，**不删除其他 MOD 或自定义词典**；若你编辑过官方词典或配置，会自动转存到 `ChinesePatchBackup\preserved-user-edits\`。
 - 也可随时在 Steam 中执行“验证游戏文件的完整性”恢复原版文件。
 
 ---
 
 ## 参与协作汉化与润色（译者 / 开发者指南）
 
-欢迎所有人提交 Issue 或 Pull Request 一起完善翻译、润色生物名称与技能描述，或适配新版本！
+欢迎提交 Issue 或 Pull Request 完善翻译、润色生物名称与技能描述，或适配新版本！
 
-1. 直接编辑 `AutoTranslator/Translation/zh-CN/Text/` 下的三份 UTF-8 词典文件：
+1. 编辑 `AutoTranslator/Translation/zh-CN/Text/` 下的三份官方 UTF-8 词典文件，或在游戏目录同位置新增 `UserCustom.txt` 做个人覆盖：
    - `Interface.txt`：界面、设置、属性、机制、联机、摄影
    - `FishNames.txt`：鱼类/生物名称、生存卡片介绍、技能与状态说明
    - `Achievements.txt`：成就、生存任务、动态提示
-2. 提交前请运行词典校验脚本确保 **0 重复键、0 正则语法错误**：
+2. 提交前运行完整本地校验与测试：
    ```bash
-   python scripts/validate_dictionaries.py
+   python3 scripts/validate_dictionaries.py
+   python3 -m unittest discover -s tests -p "test_*.py" -v
+   pwsh -NoProfile -File tests/test_installer.ps1
    ```
-3. 如修改了 C# 运行库源码 `src/FeedGrowChineseRuntime.cs`，可用自带编译脚本重编（依赖 Windows .NET Framework `csc.exe` 与游戏自身 Mono 基类库）：
+3. 如修改了 C# 运行库源码 `src/FeedGrowChineseRuntime.cs`，可在 Windows 上用自带脚本重编（自动使用 `$env:SystemRoot` 下的 `.NET Framework 4.x csc.exe` 与 `/codepage:65001`）：
    ```powershell
    powershell -ExecutionPolicy Bypass -File scripts\Build-Runtime.ps1 -GameDir "你的游戏根目录"
    ```
-4. 详细协作规范见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+4. 打包发布压缩包与 `SHA256SUMS.txt`：
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File scripts\Package-Release.ps1 -Version "2.0.0" -PrebuiltDllPath "dist\FeedGrowChineseRuntime.dll"
+   ```
+   （不传 `-PrebuiltDllPath` 时打包为源码本地编译版，玩家运行 `安装汉化.cmd` 时自动调用本机 `csc.exe` 编译。）
+5. 详细协作规范见 [CONTRIBUTING.md](CONTRIBUTING.md)，版本变更记录见 [CHANGELOG.md](CHANGELOG.md)。
 
 ---
 
@@ -101,7 +115,7 @@
 
 - 主菜单右侧宣传图中的 `Update 0.14.1`、`New`、`Styxosaurus` 为图片像素，非文本组件，暂保持原样。
 - 选鱼属性面板中的国际通用单位（如 `0.21KG`、`13m/s`、`300°/s`）保持原样。
-- 本仓库**不包含任何游戏版权二进制文件**，所有补丁均在玩家本地基于正版游戏程序集动态应用，并完整保留卸载恢复路径。
+- 本仓库**不包含任何游戏版权二进制文件**，所有补丁均在玩家本地基于正版游戏程序集动态应用，并提供版本化备份与清单化恢复机制。
 
 ---
 

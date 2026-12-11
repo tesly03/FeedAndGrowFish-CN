@@ -1,5 +1,9 @@
 @echo off
 chcp 65001 >nul
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\Install-Chinese.ps1" %*
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\Install-Chinese.ps1" %*
+if errorlevel 1 (
+  echo.
+  echo Installation did not complete. Check the error message above.
+)
 echo.
 pause

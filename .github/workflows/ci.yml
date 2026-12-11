@@ -1,0 +1,73 @@
+name: CI Verification
+
+on:
+  push:
+    branches: [ main, "review/**", "feat/**" ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  linux-checks:
+    name: Dictionary & Installer Tests (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Validate translation dictionaries
+        run: python3 scripts/validate_dictionaries.py
+      - name: Run dictionary unit tests
+        run: python3 -m unittest discover -s tests -p "test_*.py" -v
+      - name: Run installer/uninstaller tests (PowerShell 7)
+        shell: pwsh
+        run: pwsh -NoProfile -File tests/test_installer.ps1
+
+  windows-checks:
+    name: PowerShell 5.1 & C# Mono-3.5 Compile Tests (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Validate translation dictionaries
+        run: python scripts/validate_dictionaries.py
+      - name: Run dictionary unit tests
+        run: python -m unittest discover -s tests -p "test_*.py" -v
+      - name: Run installer/uninstaller tests (Windows PowerShell 5.1)
+        shell: powershell
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests\test_installer.ps1
+      - name: Compile FeedGrowChineseRuntime.cs with .NET Framework 4.x csc.exe and run C# unit tests
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $csc = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+          if (-not (Test-Path -LiteralPath $csc)) { throw "csc.exe not found at $csc" }
+          New-Item -ItemType Directory -Force -Path build\ci-test | Out-Null
+
+          # 1. Compile minimal non-copyrighted Unity/game stubs
+          & $csc /nologo /utf8output /codepage:65001 /target:library /optimize+ `
+            /out:build\ci-test\GameStubs.dll `
+            tests\stubs\UnityAndGameStubs.cs
+          if ($LASTEXITCODE -ne 0) { throw "Stub compilation failed" }
+
+          # 2. Compile REAL production FeedGrowChineseRuntime.cs with C# 5 / .NET 4.x csc.exe
+          & $csc /nologo /utf8output /codepage:65001 /target:library /platform:anycpu /optimize+ /warnaserror+ `
+            /out:build\ci-test\FeedGrowChineseRuntime.dll `
+            /reference:build\ci-test\GameStubs.dll `
+            src\FeedGrowChineseRuntime.cs
+          if ($LASTEXITCODE -ne 0) { throw "FeedGrowChineseRuntime.cs compilation failed" }
+
+          # 3. Compile & execute C# runtime unit tests
+          & $csc /nologo /utf8output /codepage:65001 /target:exe `
+            /out:build\ci-test\RuntimeTests.exe `
+            /reference:build\ci-test\GameStubs.dll `
+            /reference:build\ci-test\FeedGrowChineseRuntime.dll `
+            tests\RuntimeTests.cs
+          if ($LASTEXITCODE -ne 0) { throw "RuntimeTests.cs compilation failed" }
+
+          & build\ci-test\RuntimeTests.exe "AutoTranslator\Translation\zh-CN\Text"
+          if ($LASTEXITCODE -ne 0) { throw "RuntimeTests.exe failed with exit code $LASTEXITCODE" }

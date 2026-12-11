@@ -1,12 +1,20 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+
+[assembly: AssemblyTitle("FeedGrowChineseRuntime")]
+[assembly: AssemblyDescription("Offline Simplified Chinese runtime overlay for Feed and Grow: Fish")]
+[assembly: AssemblyVersion("2.0.0.0")]
+[assembly: AssemblyFileVersion("2.0.0.0")]
+[assembly: InternalsVisibleTo("RuntimeTests")]
 
 public sealed class FeedGrowChineseRuntime : MonoBehaviour
 {
@@ -22,6 +30,40 @@ public sealed class FeedGrowChineseRuntime : MonoBehaviour
     private const float ChineseEmLocalHeight = FontPixelSize * PixelToLocalUnit;
     // Visual ratio: CJK full-square glyphs look optically balanced at ~0.88x of tk2d capital letter height.
     private const float OpticalCapRatio = 0.88f;
+
+    private const float ScanIntervalSeconds = 0.15f;
+    private const float HotReloadCheckIntervalSeconds = 2.0f;
+    private const int MaxDynamicCacheEntries = 1024;
+    private const string OverlayChildName = "__CN_Text";
+
+    private static readonly float[] HarmonyRetryDelays =
+    {
+        0.25f, 0.5f, 0.5f, 1.0f, 1.0f, 1.0f, 2.0f, 2.0f, 2.0f, 3.0f
+    };
+
+    private static readonly string[] OfficialDictionaryFiles =
+    {
+        "Achievements.txt",
+        "FishNames.txt",
+        "Interface.txt"
+    };
+
+    private static readonly string[] PreferredCjkFonts =
+    {
+        "Microsoft YaHei",
+        "Microsoft YaHei UI",
+        "SimHei",
+        "DengXian",
+        "Source Han Sans SC",
+        "Noto Sans CJK SC",
+        "Noto Sans SC",
+        "WenQuanYi Micro Hei",
+        "WenQuanYi Zen Hei",
+        "PingFang SC",
+        "SimSun",
+        "NSimSun",
+        "Arial Unicode MS"
+    };
 
     public static void Bootstrap()
     {
@@ -50,6 +92,7 @@ public sealed class FeedGrowChineseRuntime : MonoBehaviour
         public int InstanceId;
         public tk2dTextMesh Source;
         public MeshRenderer OriginalRenderer;
+        public bool OriginalRendererWasEnabled;
         public GameObject Child;
         public TextMesh Mesh;
         public MeshRenderer Renderer;
@@ -64,14 +107,22 @@ public sealed class FeedGrowChineseRuntime : MonoBehaviour
     private readonly Dictionary<string, string> translations = new Dictionary<string, string>(StringComparer.Ordinal);
     private readonly Dictionary<string, string> collapsedTranslations = new Dictionary<string, string>(StringComparer.Ordinal);
     private readonly List<RegexTranslation> regexTranslations = new List<RegexTranslation>();
-    private readonly Dictionary<string, string> translateCache = new Dictionary<string, string>(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> dynamicCache = new Dictionary<string, string>(StringComparer.Ordinal);
+    private readonly Queue<string> dynamicCacheOrder = new Queue<string>();
     private readonly Dictionary<int, OverlayInfo> overlays = new Dictionary<int, OverlayInfo>();
     private readonly List<OverlayInfo> overlayList = new List<OverlayInfo>();
     private readonly Dictionary<tk2dFontData, float> fontCapHeightCache = new Dictionary<tk2dFontData, float>();
+    private readonly HashSet<string> loggedMissingTexts = new HashSet<string>(StringComparer.Ordinal);
 
     private Font chineseFont;
     private bool initialized;
     private int lastSceneIndex = -1;
+    private string configuredFontName;
+    private bool reloadOnFileChange = true;
+    private bool logMissingTranslations;
+    private long lastDictionaryStamp;
+    private int lastDictionaryFileCount;
+    private float nextHotReloadCheckTime;
 
     private static readonly Regex StripColorRegex = new Regex(@"\^[cC][0-9a-fA-F]{4,8}", RegexOptions.Compiled);
     private static readonly Regex StripSizeRegex = new Regex(@"\^[sS][0-9]+", RegexOptions.Compiled);
@@ -88,20 +139,44 @@ public sealed class FeedGrowChineseRuntime : MonoBehaviour
         StartCoroutine(Initialize());
     }
 
+    private void OnDestroy()
+    {
+        for (int i = overlayList.Count - 1; i >= 0; i--)
+        {
+            OverlayInfo info = overlayList[i];
+            if (info != null)
+            {
+                RestoreOriginal(info);
+            }
+        }
+        overlayList.Clear();
+        overlays.Clear();
+        if (instance == this)
+        {
+            instance = null;
+        }
+    }
+
     private IEnumerator Initialize()
     {
-        for (int frame = 0; frame < 20; frame++)
+        // Brief FPS-independent startup pause so initial scene objects finish Awake/Start.
+        float readyTime = Time.unscaledTime + 0.2f;
+        while (Time.unscaledTime < readyTime)
         {
             yield return null;
         }
         try
         {
+            LoadRuntimeConfig(Path.Combine(GameRoot, @"AutoTranslator\Config.ini"));
             chineseFont = CreateChineseFont();
-            LoadTranslations();
-            TryPatchBoundsFittingSlicedSprite();
+            string dictDir = Path.Combine(GameRoot, @"AutoTranslator\Translation\zh-CN\Text");
+            LoadTranslationsFromDirectory(dictDir);
+            UpdateDictionaryStamp(dictDir, out lastDictionaryFileCount, out lastDictionaryStamp);
+            nextHotReloadCheckTime = Time.unscaledTime + HotReloadCheckIntervalSeconds;
             initialized = true;
             lastSceneIndex = SceneManager.GetActiveScene().buildIndex;
-            Debug.Log("Chinese patch initialized with " + translations.Count + " exact translations and " + regexTranslations.Count + " regex translations. Font: " + (chineseFont == null ? "missing" : chineseFont.name));
+            Debug.Log("Chinese patch v2 initialized with " + translations.Count + " exact translations and " + regexTranslations.Count + " regex translations. Font: " + (chineseFont == null ? "missing" : chineseFont.name));
+            StartCoroutine(HarmonyPatchLoop());
             StartCoroutine(ScanLoop());
         }
         catch (Exception exception)
@@ -110,29 +185,113 @@ public sealed class FeedGrowChineseRuntime : MonoBehaviour
         }
     }
 
+    private void LoadRuntimeConfig(string configPath)
+    {
+        configuredFontName = null;
+        reloadOnFileChange = true;
+        logMissingTranslations = false;
+
+        if (string.IsNullOrEmpty(configPath) || !File.Exists(configPath))
+        {
+            return;
+        }
+
+        try
+        {
+            string currentSection = string.Empty;
+            using (StreamReader reader = new StreamReader(configPath, Encoding.UTF8, true))
+            {
+                while (!reader.EndOfStream)
+                {
+                    string raw = reader.ReadLine();
+                    if (string.IsNullOrEmpty(raw))
+                    {
+                        continue;
+                    }
+                    string line = raw.Trim();
+                    if (line.Length == 0 || line[0] == ';' || line[0] == '#')
+                    {
+                        continue;
+                    }
+                    if (line[0] == '[' && line[line.Length - 1] == ']')
+                    {
+                        currentSection = line.Substring(1, line.Length - 2).Trim();
+                        continue;
+                    }
+                    if (currentSection.Length > 0 && !string.Equals(currentSection, "Behaviour", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+                    int eq = line.IndexOf('=');
+                    if (eq <= 0)
+                    {
+                        continue;
+                    }
+                    string key = line.Substring(0, eq).Trim();
+                    string val = line.Substring(eq + 1).Trim();
+                    if (string.Equals(key, "OverrideFont", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (!string.IsNullOrEmpty(val))
+                        {
+                            configuredFontName = val;
+                        }
+                    }
+                    else if (string.Equals(key, "ReloadTranslationsOnFileChange", StringComparison.OrdinalIgnoreCase))
+                    {
+                        bool parsed;
+                        if (bool.TryParse(val, out parsed))
+                        {
+                            reloadOnFileChange = parsed;
+                        }
+                    }
+                    else if (string.Equals(key, "LogMissingTk2dTranslations", StringComparison.OrdinalIgnoreCase))
+                    {
+                        bool parsed;
+                        if (bool.TryParse(val, out parsed))
+                        {
+                            logMissingTranslations = parsed;
+                        }
+                    }
+                }
+            }
+        }
+        catch (Exception exception)
+        {
+            Debug.LogWarning("Chinese patch: could not read Config.ini overrides: " + exception.Message);
+        }
+    }
+
     private Font CreateChineseFont()
     {
-        string[] preferred =
+        List<string> candidates = new List<string>();
+        if (!string.IsNullOrEmpty(configuredFontName))
         {
-            "Microsoft YaHei",
-            "Microsoft YaHei UI",
-            "SimHei",
-            "DengXian",
-            "Noto Sans CJK SC",
-            "Arial Unicode MS"
-        };
-        string selected = "Arial";
+            candidates.Add(configuredFontName);
+        }
+        for (int i = 0; i < PreferredCjkFonts.Length; i++)
+        {
+            candidates.Add(PreferredCjkFonts[i]);
+        }
+
+        List<string> matchedInstalled = new List<string>();
         try
         {
             string[] installed = Font.GetOSInstalledFontNames();
-            for (int i = 0; i < preferred.Length; i++)
+            if (installed != null)
             {
-                for (int j = 0; j < installed.Length; j++)
+                for (int i = 0; i < candidates.Count; i++)
                 {
-                    if (string.Equals(preferred[i], installed[j], StringComparison.OrdinalIgnoreCase))
+                    string want = candidates[i];
+                    for (int j = 0; j < installed.Length; j++)
                     {
-                        selected = installed[j];
-                        return Font.CreateDynamicFontFromOSFont(selected, FontPixelSize);
+                        if (string.Equals(want, installed[j], StringComparison.OrdinalIgnoreCase))
+                        {
+                            if (!ContainsIgnoreCase(matchedInstalled, installed[j]))
+                            {
+                                matchedInstalled.Add(installed[j]);
+                            }
+                            break;
+                        }
                     }
                 }
             }
@@ -141,84 +300,328 @@ public sealed class FeedGrowChineseRuntime : MonoBehaviour
         {
             Debug.LogWarning("Could not enumerate system fonts: " + exception.Message);
         }
-        return Font.CreateDynamicFontFromOSFont(selected, FontPixelSize);
+
+        for (int i = 0; i < matchedInstalled.Count; i++)
+        {
+            string primary = matchedInstalled[i];
+            Font candidateFont = CreateDynamicFontWithFallback(primary);
+            if (candidateFont != null && FontSupportsChinese(candidateFont))
+            {
+                return candidateFont;
+            }
+            if (candidateFont != null)
+            {
+                UnityEngine.Object.Destroy(candidateFont);
+            }
+        }
+
+        Font fallback = CreateDynamicFontWithFallback("Arial");
+        if (fallback != null && !FontSupportsChinese(fallback))
+        {
+            Debug.LogWarning("Chinese patch: no installed OS font with Simplified Chinese glyphs was found. CJK characters may render as missing glyphs. Install Microsoft YaHei / Noto Sans CJK SC or set OverrideFont in AutoTranslator\\Config.ini.");
+        }
+        return fallback;
     }
 
-    private void LoadTranslations()
+    private static bool ContainsIgnoreCase(List<string> list, string value)
+    {
+        for (int i = 0; i < list.Count; i++)
+        {
+            if (string.Equals(list[i], value, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static Font CreateDynamicFontWithFallback(string primaryFont)
+    {
+        if (!string.Equals(primaryFont, "Arial", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                return Font.CreateDynamicFontFromOSFont(new string[] { primaryFont, "Arial" }, FontPixelSize);
+            }
+            catch
+            {
+                // Fall back to single-font overload on older runtimes
+            }
+        }
+        return Font.CreateDynamicFontFromOSFont(primaryFont, FontPixelSize);
+    }
+
+    private static bool FontSupportsChinese(Font font)
+    {
+        if (font == null)
+        {
+            return false;
+        }
+        try
+        {
+            font.RequestCharactersInTexture("中文测试", FontPixelSize, ChineseFontStyle);
+            CharacterInfo ci;
+            return font.GetCharacterInfo('中', out ci, FontPixelSize, ChineseFontStyle);
+        }
+        catch
+        {
+            return true;
+        }
+    }
+
+    internal static bool ParseTranslationLine(string line, out string key, out string value)
+    {
+        key = null;
+        value = null;
+        if (string.IsNullOrEmpty(line))
+        {
+            return false;
+        }
+
+        string firstPart = null;
+        bool hasSeparator = false;
+        bool escapeNext = false;
+        int len = line.Length;
+        StringBuilder sb = new StringBuilder(len);
+
+        for (int i = 0; i < len; i++)
+        {
+            char c = line[i];
+            if (escapeNext)
+            {
+                switch (c)
+                {
+                    case '=':
+                    case '\\':
+                        sb.Append(c);
+                        break;
+                    case 'n':
+                        sb.Append('\n');
+                        break;
+                    case 'r':
+                        sb.Append('\r');
+                        break;
+                    case 'u':
+                        if (i + 4 >= len)
+                        {
+                            return false;
+                        }
+                        string hex = line.Substring(i + 1, 4);
+                        int code;
+                        if (!int.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out code))
+                        {
+                            return false;
+                        }
+                        sb.Append((char)code);
+                        i += 4;
+                        break;
+                    default:
+                        sb.Append('\\');
+                        sb.Append(c);
+                        break;
+                }
+                escapeNext = false;
+            }
+            else if (c == '\\')
+            {
+                escapeNext = true;
+            }
+            else if (c == '=')
+            {
+                if (hasSeparator)
+                {
+                    // Multiple unescaped '=' characters are invalid (matches XUnity.AutoTranslator TextHelper).
+                    return false;
+                }
+                firstPart = sb.ToString();
+                sb.Length = 0;
+                hasSeparator = true;
+            }
+            else if (c == '%' && i + 2 < len && line[i + 1] == '3' && line[i + 2] == 'D')
+            {
+                sb.Append('=');
+                i += 2;
+            }
+            else if (c == '/' && i + 1 < len && line[i + 1] == '/')
+            {
+                break;
+            }
+            else
+            {
+                sb.Append(c);
+            }
+        }
+
+        if (escapeNext || !hasSeparator)
+        {
+            return false;
+        }
+
+        string decodedKey = NormalizeNewlines(firstPart);
+        string decodedVal = NormalizeNewlines(sb.ToString());
+        if (string.IsNullOrEmpty(decodedKey) || string.IsNullOrEmpty(decodedVal))
+        {
+            return false;
+        }
+
+        key = decodedKey;
+        value = decodedVal;
+        return true;
+    }
+
+    internal void LoadTranslationsFromDirectory(string directory)
     {
         translations.Clear();
         collapsedTranslations.Clear();
         regexTranslations.Clear();
-        translateCache.Clear();
+        ClearDynamicCache();
 
-        string directory = Path.Combine(GameRoot, @"AutoTranslator\Translation\zh-CN\Text");
-        if (!Directory.Exists(directory))
+        if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory))
         {
             Debug.LogWarning("Translation directory not found: " + directory);
             return;
         }
 
-        string[] files = Directory.GetFiles(directory, "*.txt");
-        Array.Sort(files, StringComparer.OrdinalIgnoreCase);
+        string[] allFiles = Directory.GetFiles(directory, "*.txt");
+        Array.Sort(allFiles, StringComparer.OrdinalIgnoreCase);
 
-        int duplicateCount = 0;
-        for (int i = 0; i < files.Length; i++)
+        // Load official dictionaries first, then any custom user dictionaries so user overrides win cleanly.
+        List<string> officialList = new List<string>();
+        List<string> customList = new List<string>();
+        for (int i = 0; i < allFiles.Length; i++)
         {
-            string file = files[i];
+            string file = allFiles[i];
             string name = Path.GetFileName(file);
-            if (name.StartsWith("_", StringComparison.Ordinal))
+            if (string.IsNullOrEmpty(name) || name.StartsWith("_", StringComparison.Ordinal))
             {
                 continue;
             }
-            using (StreamReader reader = new StreamReader(file, Encoding.UTF8, true))
+            if (IsOfficialDictionaryFile(name))
             {
-                int lineNo = 0;
-                while (!reader.EndOfStream)
+                officialList.Add(file);
+            }
+            else
+            {
+                customList.Add(file);
+            }
+        }
+
+        int duplicateCount = 0;
+        int malformedCount = 0;
+        int customOverrideCount = 0;
+
+        for (int i = 0; i < officialList.Count; i++)
+        {
+            LoadSingleDictionaryFile(officialList[i], false, ref duplicateCount, ref malformedCount, ref customOverrideCount);
+        }
+        for (int i = 0; i < customList.Count; i++)
+        {
+            LoadSingleDictionaryFile(customList[i], true, ref duplicateCount, ref malformedCount, ref customOverrideCount);
+        }
+
+        if (duplicateCount > 0)
+        {
+            Debug.LogWarning("Chinese patch loaded with " + duplicateCount + " duplicate key(s) in official dictionaries.");
+        }
+        if (malformedCount > 0)
+        {
+            Debug.LogWarning("Chinese patch skipped " + malformedCount + " malformed dictionary line(s).");
+        }
+        if (customOverrideCount > 0)
+        {
+            Debug.Log("Chinese patch applied " + customOverrideCount + " custom dictionary override(s).");
+        }
+    }
+
+    private static bool IsOfficialDictionaryFile(string fileName)
+    {
+        for (int i = 0; i < OfficialDictionaryFiles.Length; i++)
+        {
+            if (string.Equals(fileName, OfficialDictionaryFiles[i], StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void LoadSingleDictionaryFile(
+        string file,
+        bool isCustomFile,
+        ref int duplicateCount,
+        ref int malformedCount,
+        ref int customOverrideCount)
+    {
+        string name = Path.GetFileName(file);
+        using (StreamReader reader = new StreamReader(file, Encoding.UTF8, true))
+        {
+            int lineNo = 0;
+            while (!reader.EndOfStream)
+            {
+                lineNo++;
+                string line = reader.ReadLine();
+                if (string.IsNullOrEmpty(line)
+                    || line.StartsWith("#", StringComparison.Ordinal)
+                    || line.StartsWith(";", StringComparison.Ordinal)
+                    || line.StartsWith("//", StringComparison.Ordinal))
                 {
-                    lineNo++;
-                    string line = reader.ReadLine();
-                    if (string.IsNullOrEmpty(line) || line.StartsWith("#", StringComparison.Ordinal) || line.StartsWith(";", StringComparison.Ordinal))
+                    continue;
+                }
+
+                string key;
+                string value;
+                if (!ParseTranslationLine(line, out key, out value))
+                {
+                    malformedCount++;
+                    Debug.LogWarning("Malformed translation entry in " + name + ":" + lineNo + " (check unescaped '=' or invalid escape).");
+                    continue;
+                }
+
+                if (key.StartsWith("r:", StringComparison.Ordinal))
+                {
+                    try
                     {
-                        continue;
-                    }
-                    int separator = line.IndexOf('=');
-                    if (separator <= 0)
-                    {
-                        continue;
-                    }
-                    string key = NormalizeNewlines(line.Substring(0, separator).Replace("\\n", "\n"));
-                    string value = NormalizeNewlines(line.Substring(separator + 1).Replace("\\n", "\n"));
-                    if (string.IsNullOrEmpty(key) || string.IsNullOrEmpty(value))
-                    {
-                        continue;
-                    }
-                    if (key.StartsWith("r:", StringComparison.Ordinal))
-                    {
-                        try
+                        RegexTranslation rx = new RegexTranslation
                         {
-                            regexTranslations.Add(new RegexTranslation
-                            {
-                                Pattern = new Regex(key.Substring(2), RegexOptions.Compiled),
-                                Replacement = value
-                            });
-                        }
-                        catch (Exception exception)
+                            Pattern = new Regex(key.Substring(2), RegexOptions.Compiled),
+                            Replacement = value
+                        };
+                        if (isCustomFile)
                         {
-                            Debug.LogWarning("Invalid regex in " + name + ":" + lineNo + ": " + exception.Message);
+                            // Custom regexes take precedence before official ones.
+                            regexTranslations.Insert(0, rx);
+                        }
+                        else
+                        {
+                            regexTranslations.Add(rx);
                         }
                     }
-                    else
+                    catch (Exception exception)
                     {
-                        if (translations.ContainsKey(key))
+                        Debug.LogWarning("Invalid regex in " + name + ":" + lineNo + ": " + exception.Message);
+                    }
+                }
+                else
+                {
+                    if (translations.ContainsKey(key))
+                    {
+                        if (isCustomFile)
+                        {
+                            customOverrideCount++;
+                        }
+                        else
                         {
                             duplicateCount++;
                             Debug.LogWarning("Duplicate translation key in " + name + ":" + lineNo + ": " + key);
                         }
-                        translations[key] = value;
-                        if (key.Length >= 20 || key.IndexOf('\n') >= 0)
+                    }
+                    translations[key] = value;
+                    if (key.Length >= 20 || key.IndexOf('\n') >= 0)
+                    {
+                        string collapsed = CollapseWhitespace(key);
+                        if (!string.IsNullOrEmpty(collapsed))
                         {
-                            string collapsed = CollapseWhitespace(key);
-                            if (!string.IsNullOrEmpty(collapsed) && !collapsedTranslations.ContainsKey(collapsed))
+                            if (isCustomFile || !collapsedTranslations.ContainsKey(collapsed))
                             {
                                 collapsedTranslations[collapsed] = value;
                             }
@@ -227,11 +630,106 @@ public sealed class FeedGrowChineseRuntime : MonoBehaviour
                 }
             }
         }
+    }
 
-        if (duplicateCount > 0)
+    private static void UpdateDictionaryStamp(string directory, out int fileCount, out long stampTicks)
+    {
+        fileCount = 0;
+        stampTicks = 0;
+        if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory))
         {
-            Debug.LogWarning("Chinese patch loaded with " + duplicateCount + " duplicate key(s).");
+            return;
         }
+        try
+        {
+            string[] files = Directory.GetFiles(directory, "*.txt");
+            for (int i = 0; i < files.Length; i++)
+            {
+                string name = Path.GetFileName(files[i]);
+                if (string.IsNullOrEmpty(name) || name.StartsWith("_", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+                fileCount++;
+                long ticks = File.GetLastWriteTimeUtc(files[i]).Ticks;
+                stampTicks ^= ticks + (fileCount * 397L);
+            }
+        }
+        catch
+        {
+            // Ignore transient filesystem errors during hot-reload check
+        }
+    }
+
+    private void CheckHotReload()
+    {
+        if (!reloadOnFileChange || Time.unscaledTime < nextHotReloadCheckTime)
+        {
+            return;
+        }
+        nextHotReloadCheckTime = Time.unscaledTime + HotReloadCheckIntervalSeconds;
+
+        string dictDir = Path.Combine(GameRoot, @"AutoTranslator\Translation\zh-CN\Text");
+        int count;
+        long stamp;
+        UpdateDictionaryStamp(dictDir, out count, out stamp);
+        if (count == lastDictionaryFileCount && stamp == lastDictionaryStamp)
+        {
+            return;
+        }
+
+        lastDictionaryFileCount = count;
+        lastDictionaryStamp = stamp;
+        LoadTranslationsFromDirectory(dictDir);
+        RefreshAllActiveOverlays();
+        Debug.Log("Chinese patch hot-reloaded " + translations.Count + " exact and " + regexTranslations.Count + " regex translations.");
+    }
+
+    private void RefreshAllActiveOverlays()
+    {
+        for (int i = overlayList.Count - 1; i >= 0; i--)
+        {
+            OverlayInfo info = overlayList[i];
+            if (info == null || info.Source == null || info.Child == null || info.Mesh == null)
+            {
+                continue;
+            }
+            string current = info.Source.text ?? string.Empty;
+            string translated = TranslateForSource(info.Source, current);
+            if (string.IsNullOrEmpty(current) || string.IsNullOrEmpty(translated) || string.Equals(translated, current, StringComparison.Ordinal))
+            {
+                RestoreOriginal(info);
+                overlays.Remove(info.InstanceId);
+                RemoveOverlayAt(i);
+            }
+            else
+            {
+                UpdateOverlay(info, current, translated);
+            }
+        }
+    }
+
+    private IEnumerator HarmonyPatchLoop()
+    {
+        if (TryPatchBoundsFittingSlicedSprite())
+        {
+            yield break;
+        }
+
+        for (int attempt = 0; attempt < HarmonyRetryDelays.Length; attempt++)
+        {
+            float deadline = Time.unscaledTime + HarmonyRetryDelays[attempt];
+            while (Time.unscaledTime < deadline)
+            {
+                yield return null;
+            }
+            if (TryPatchBoundsFittingSlicedSprite())
+            {
+                yield break;
+            }
+        }
+
+        Debug.LogWarning("Chinese patch: Harmony was not detected after retries; BoundsFittingSlicedSprite guard skipped. Verify ReiPatcher patched UnityEngine.dll.");
     }
 
     private IEnumerator ScanLoop()
@@ -240,19 +738,23 @@ public sealed class FeedGrowChineseRuntime : MonoBehaviour
         {
             try
             {
+                CheckHotReload();
                 ScanTexts();
             }
             catch (Exception exception)
             {
                 Debug.LogError("Chinese text scan failed: " + exception);
             }
-            for (int frame = 0; frame < 6; frame++)
+
+            float nextScanTime = Time.unscaledTime + ScanIntervalSeconds;
+            while (Time.unscaledTime < nextScanTime)
             {
                 yield return null;
                 int curScene = SceneManager.GetActiveScene().buildIndex;
                 if (curScene != lastSceneIndex)
                 {
                     lastSceneIndex = curScene;
+                    ClearDynamicCache();
                     break;
                 }
             }
@@ -288,7 +790,9 @@ public sealed class FeedGrowChineseRuntime : MonoBehaviour
                 continue;
             }
 
-            // Keep original hidden and sync color/alpha/sorting every frame (zero allocation).
+            Behaviour srcBehaviour = info.Source as Behaviour;
+            bool sourceComponentEnabled = srcBehaviour == null || srcBehaviour.enabled;
+
             if (info.OriginalRenderer != null)
             {
                 if (info.OriginalRenderer.enabled)
@@ -297,6 +801,10 @@ public sealed class FeedGrowChineseRuntime : MonoBehaviour
                 }
                 if (info.Renderer != null)
                 {
+                    if (info.Renderer.enabled != sourceComponentEnabled)
+                    {
+                        info.Renderer.enabled = sourceComponentEnabled;
+                    }
                     if (info.Renderer.sortingLayerID != info.OriginalRenderer.sortingLayerID)
                     {
                         info.Renderer.sortingLayerID = info.OriginalRenderer.sortingLayerID;
@@ -376,6 +884,19 @@ public sealed class FeedGrowChineseRuntime : MonoBehaviour
                 continue;
             }
 
+            Behaviour srcBehaviour = source as Behaviour;
+            if (srcBehaviour != null && !srcBehaviour.enabled)
+            {
+                continue;
+            }
+
+            // Never create a visible Chinese overlay for a label whose original MeshRenderer is intentionally disabled.
+            MeshRenderer origRenderer = source.GetComponent<MeshRenderer>();
+            if (origRenderer == null || !origRenderer.enabled)
+            {
+                continue;
+            }
+
             bool isTextInput = source.GetComponentInParent<tk2dUITextInput>() != null;
             string current = source.text ?? string.Empty;
             if (isTextInput && !IsAllowedTextInputPlaceholder(current))
@@ -386,10 +907,19 @@ public sealed class FeedGrowChineseRuntime : MonoBehaviour
             string translated = TranslateForSource(source, current);
             if (string.IsNullOrEmpty(current) || string.IsNullOrEmpty(translated) || string.Equals(translated, current, StringComparison.Ordinal))
             {
+                if (logMissingTranslations && !string.IsNullOrEmpty(current) && loggedMissingTexts.Count < 512)
+                {
+                    string norm = NormalizeNewlines(current).Trim();
+                    if (norm.Length > 0 && !loggedMissingTexts.Contains(norm))
+                    {
+                        loggedMissingTexts.Add(norm);
+                        Debug.Log("[ChinesePatch Missing] " + norm.Replace("\n", "\\n"));
+                    }
+                }
                 continue;
             }
 
-            info = CreateOverlay(source, current, translated, isTextInput);
+            info = CreateOverlay(source, origRenderer, current, translated, isTextInput);
             if (info != null)
             {
                 overlays[id] = info;
@@ -398,7 +928,7 @@ public sealed class FeedGrowChineseRuntime : MonoBehaviour
         }
     }
 
-    private static bool IsAllowedTextInputPlaceholder(string text)
+    internal static bool IsAllowedTextInputPlaceholder(string text)
     {
         string trimmed = (text ?? string.Empty).Trim();
         return string.Equals(trimmed, "Player name", StringComparison.Ordinal);
@@ -421,28 +951,61 @@ public sealed class FeedGrowChineseRuntime : MonoBehaviour
             }
         }
 
-        return Translate(text);
+        return TranslateText(text);
     }
 
-    private string Translate(string rawText)
+    internal string TranslateText(string rawText)
     {
         if (string.IsNullOrEmpty(rawText))
         {
             return rawText;
         }
 
+        // Fast path: static exact translations are already O(1); do not duplicate them into dynamicCache.
+        string direct;
+        if (translations.TryGetValue(rawText, out direct))
+        {
+            return direct;
+        }
+
         string cached;
-        if (translateCache.TryGetValue(rawText, out cached))
+        if (dynamicCache.TryGetValue(rawText, out cached))
         {
             return cached;
         }
 
         string result = TranslateCore(rawText);
-        if (translateCache.Count < 2048)
-        {
-            translateCache[rawText] = result;
-        }
+        CacheDynamicTranslation(rawText, result);
         return result;
+    }
+
+    private void CacheDynamicTranslation(string key, string value)
+    {
+        if (dynamicCache.ContainsKey(key))
+        {
+            dynamicCache[key] = value;
+            return;
+        }
+
+        while (dynamicCache.Count >= MaxDynamicCacheEntries && dynamicCacheOrder.Count > 0)
+        {
+            string oldest = dynamicCacheOrder.Dequeue();
+            dynamicCache.Remove(oldest);
+        }
+
+        dynamicCache[key] = value;
+        dynamicCacheOrder.Enqueue(key);
+    }
+
+    internal int GetDynamicCacheCount()
+    {
+        return dynamicCache.Count;
+    }
+
+    internal void ClearDynamicCache()
+    {
+        dynamicCache.Clear();
+        dynamicCacheOrder.Clear();
     }
 
     private string TranslateCore(string rawText)
@@ -558,7 +1121,7 @@ public sealed class FeedGrowChineseRuntime : MonoBehaviour
         return clean;
     }
 
-    private static string CollapseWhitespace(string text)
+    internal static string CollapseWhitespace(string text)
     {
         if (string.IsNullOrEmpty(text))
         {
@@ -567,7 +1130,7 @@ public sealed class FeedGrowChineseRuntime : MonoBehaviour
         return WhitespaceRunRegex.Replace(text.Trim(), " ");
     }
 
-    private static string NormalizeNewlines(string text)
+    internal static string NormalizeNewlines(string text)
     {
         if (string.IsNullOrEmpty(text))
         {
@@ -580,16 +1143,17 @@ public sealed class FeedGrowChineseRuntime : MonoBehaviour
         return text;
     }
 
-    private OverlayInfo CreateOverlay(tk2dTextMesh source, string original, string translated, bool isTextInput)
+    private OverlayInfo CreateOverlay(tk2dTextMesh source, MeshRenderer originalRenderer, string original, string translated, bool isTextInput)
     {
-        MeshRenderer originalRenderer = source.GetComponent<MeshRenderer>();
-        if (originalRenderer == null)
+        if (originalRenderer == null || chineseFont == null)
         {
             return null;
         }
 
+        bool originalWasEnabled = originalRenderer.enabled;
+
         // Remove any stale __CN_Text children if somehow present
-        Transform existing = source.transform.Find("__CN_Text");
+        Transform existing = source.transform.Find(OverlayChildName);
         if (existing != null)
         {
             UnityEngine.Object.Destroy(existing.gameObject);
@@ -598,7 +1162,7 @@ public sealed class FeedGrowChineseRuntime : MonoBehaviour
         GameObject child = null;
         try
         {
-            child = new GameObject("__CN_Text");
+            child = new GameObject(OverlayChildName);
             child.layer = source.gameObject.layer;
             child.transform.SetParent(source.transform, false);
             child.transform.localPosition = Vector3.zero;
@@ -625,6 +1189,7 @@ public sealed class FeedGrowChineseRuntime : MonoBehaviour
                 InstanceId = source.GetInstanceID(),
                 Source = source,
                 OriginalRenderer = originalRenderer,
+                OriginalRendererWasEnabled = originalWasEnabled,
                 Child = child,
                 Mesh = mesh,
                 Renderer = renderer,
@@ -638,7 +1203,7 @@ public sealed class FeedGrowChineseRuntime : MonoBehaviour
         }
         catch
         {
-            originalRenderer.enabled = true;
+            originalRenderer.enabled = originalWasEnabled;
             if (child != null)
             {
                 UnityEngine.Object.Destroy(child);
@@ -836,18 +1401,21 @@ public sealed class FeedGrowChineseRuntime : MonoBehaviour
 
     private float GetCharAdvancePx(char c)
     {
-        CharacterInfo ci;
-        if (chineseFont.GetCharacterInfo(c, out ci, FontPixelSize, ChineseFontStyle))
+        if (chineseFont != null)
         {
-            if (ci.advance > 0)
+            CharacterInfo ci;
+            if (chineseFont.GetCharacterInfo(c, out ci, FontPixelSize, ChineseFontStyle))
             {
-                return ci.advance;
+                if (ci.advance > 0)
+                {
+                    return ci.advance;
+                }
             }
         }
         return c > 127 ? FontPixelSize : (FontPixelSize * 0.52f);
     }
 
-    private float MeasureMaxLineWidthPx(string text)
+    internal float MeasureMaxLineWidthPx(string text)
     {
         float maxW = 0f;
         float curW = 0f;
@@ -868,7 +1436,7 @@ public sealed class FeedGrowChineseRuntime : MonoBehaviour
         return maxW;
     }
 
-    private string WrapText(string text, float maxWidthPx)
+    internal string WrapText(string text, float maxWidthPx)
     {
         if (maxWidthPx <= FontPixelSize * 1.5f)
         {
@@ -971,7 +1539,7 @@ public sealed class FeedGrowChineseRuntime : MonoBehaviour
         return sb.ToString();
     }
 
-    private static bool IsAsciiWordChar(char c)
+    internal static bool IsAsciiWordChar(char c)
     {
         return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '%' || c == '-' || c == '+';
     }
@@ -993,7 +1561,7 @@ public sealed class FeedGrowChineseRuntime : MonoBehaviour
         }
     }
 
-    private static string StripFormatting(string text, bool formatting)
+    internal static string StripFormatting(string text, bool formatting)
     {
         if (!formatting || string.IsNullOrEmpty(text))
         {
@@ -1011,7 +1579,7 @@ public sealed class FeedGrowChineseRuntime : MonoBehaviour
             MeshRenderer renderer = info.OriginalRenderer != null ? info.OriginalRenderer : info.Source.GetComponent<MeshRenderer>();
             if (renderer != null)
             {
-                renderer.enabled = true;
+                renderer.enabled = info.OriginalRendererWasEnabled;
             }
         }
         if (info.Child != null)
@@ -1020,11 +1588,11 @@ public sealed class FeedGrowChineseRuntime : MonoBehaviour
         }
     }
 
-    private static void TryPatchBoundsFittingSlicedSprite()
+    private static bool TryPatchBoundsFittingSlicedSprite()
     {
         if (harmonyPatched)
         {
-            return;
+            return true;
         }
         try
         {
@@ -1034,7 +1602,8 @@ public sealed class FeedGrowChineseRuntime : MonoBehaviour
             boundsSetMethod = !object.ReferenceEquals(boundsProp, null) ? boundsProp.GetSetMethod(true) : null;
             if (object.ReferenceEquals(targetMethod, null) || object.ReferenceEquals(boundsSetMethod, null))
             {
-                return;
+                Debug.LogWarning("Chinese patch: BoundsFittingSlicedSprite.RecalculateBounds or Bounds setter not found; skipping Harmony guard.");
+                return true;
             }
 
             Type harmonyType = null;
@@ -1054,8 +1623,7 @@ public sealed class FeedGrowChineseRuntime : MonoBehaviour
 
             if (object.ReferenceEquals(harmonyType, null) || object.ReferenceEquals(harmonyMethodType, null))
             {
-                Debug.LogWarning("Chinese patch: Harmony not loaded, skipping BoundsFittingSlicedSprite guard.");
-                return;
+                return false;
             }
 
             MethodInfo createMethod = harmonyType.GetMethod("Create", BindingFlags.Public | BindingFlags.Static, null, new Type[] { typeof(string) }, null);
@@ -1068,10 +1636,12 @@ public sealed class FeedGrowChineseRuntime : MonoBehaviour
             patchMethod.Invoke(harmony, new object[] { targetMethod, prefixHarmonyMethod, null, null });
             harmonyPatched = true;
             Debug.Log("Chinese patch: BoundsFittingSlicedSprite.RecalculateBounds guarded successfully.");
+            return true;
         }
         catch (Exception ex)
         {
             Debug.LogWarning("Chinese patch: Could not patch BoundsFittingSlicedSprite: " + ex.Message);
+            return false;
         }
     }
 
@@ -1085,7 +1655,38 @@ public sealed class FeedGrowChineseRuntime : MonoBehaviour
         Renderer[] renderers = __instance.TargetContainer.GetComponentsInChildren<Renderer>();
         if (renderers == null || renderers.Length == 0)
         {
-            return false;
+            return true;
+        }
+
+        // Only take over bounds calculation if this container contains a Chinese overlay
+        // or a null-mesh renderer that would throw NullReferenceException in the original method.
+        bool needsCustomBounds = false;
+        for (int i = 0; i < renderers.Length; i++)
+        {
+            Renderer r = renderers[i];
+            if (r == null)
+            {
+                continue;
+            }
+            if (string.Equals(r.gameObject.name, OverlayChildName, StringComparison.Ordinal))
+            {
+                needsCustomBounds = true;
+                break;
+            }
+            if (r.enabled)
+            {
+                MeshFilter mf = r.GetComponent<MeshFilter>();
+                if (mf != null && mf.sharedMesh == null)
+                {
+                    needsCustomBounds = true;
+                    break;
+                }
+            }
+        }
+
+        if (!needsCustomBounds)
+        {
+            return true;
         }
 
         bool hasBounds = false;
@@ -1130,9 +1731,17 @@ public sealed class FeedGrowChineseRuntime : MonoBehaviour
             }
         }
 
-        if (hasBounds && !object.ReferenceEquals(boundsSetMethod, null))
+        if (!object.ReferenceEquals(boundsSetMethod, null))
         {
-            boundsSetMethod.Invoke(__instance, new object[] { combined });
+            if (hasBounds)
+            {
+                boundsSetMethod.Invoke(__instance, new object[] { combined });
+            }
+            else
+            {
+                Bounds empty = new Bounds(__instance.TargetContainer.transform.position, Vector3.zero);
+                boundsSetMethod.Invoke(__instance, new object[] { empty });
+            }
         }
         return false;
     }
