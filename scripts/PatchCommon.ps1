@@ -1,7 +1,7 @@
-# Shared helpers for Feed and Grow: Fish zh-CN installer & uninstaller (v2).
+# Shared helpers for Feed and Grow: Fish zh-CN installer & uninstaller (v3).
 # Compatible with both Windows PowerShell 5.1 and PowerShell 7+.
 
-$script:PatchVersion = '2.0.0-rc.1'
+$script:PatchVersion = '3.0.0'
 $script:SupportedGameVersion = 'early access - v. 0.14.3/3'
 $script:XUnityVersion = '5.3.0'
 $script:XUnityZipFileName = 'XUnity.AutoTranslator-ReiPatcher-5.3.0.zip'
@@ -21,6 +21,61 @@ $script:OfficialDictionaryFileNames = @(
     'FishNames.txt',
     'Interface.txt'
 )
+
+$script:XUnityRuntimeGeneratedSidecars = @(
+    'AutoTranslator/Translation/zh-CN/Text/_Postprocessors.txt',
+    'AutoTranslator/Translation/zh-CN/Text/_Preprocessors.txt',
+    'AutoTranslator/Translation/zh-CN/Text/_Substitutions.txt'
+)
+
+$script:XUnityRuntimeGeneratedEmptyDirs = @(
+    'AutoTranslator/Translation/zh-CN/Texture',
+    'AutoTranslator/Translation/zh-CN/RedirectedResources'
+)
+
+$script:XUnitySetupResourceMap = [ordered]@{
+    'ReiPatcher/ExIni.dll' = 'ExIni'
+    'ReiPatcher/Mono.Cecil.dll' = 'Mono_Cecil'
+    'ReiPatcher/Mono.Cecil.Inject.dll' = 'Mono_Cecil_Inject'
+    'ReiPatcher/Mono.Cecil.Mdb.dll' = 'Mono_Cecil_Mdb'
+    'ReiPatcher/Mono.Cecil.Pdb.dll' = 'Mono_Cecil_Pdb'
+    'ReiPatcher/Mono.Cecil.Rocks.dll' = 'Mono_Cecil_Rocks'
+    'ReiPatcher/ReiPatcher.exe' = 'ReiPatcher'
+    'ReiPatcher/Patches/XUnity.AutoTranslator.Patcher.dll' = 'XUnity_AutoTranslator_Patcher'
+    'Feed and Grow_Data/Managed/0Harmony.dll' = '_0Harmony'
+    'Feed and Grow_Data/Managed/ExIni.dll' = 'ExIni'
+    'Feed and Grow_Data/Managed/ReiPatcher.exe' = 'ReiPatcher'
+    'Feed and Grow_Data/Managed/Mono.Cecil.dll' = 'Mono_Cecil_0_10_4_0'
+    'Feed and Grow_Data/Managed/MonoMod.RuntimeDetour.dll' = 'MonoMod_RuntimeDetour'
+    'Feed and Grow_Data/Managed/MonoMod.Utils.dll' = 'MonoMod_Utils'
+    'Feed and Grow_Data/Managed/XUnity.Common.dll' = 'XUnity_Common'
+    'Feed and Grow_Data/Managed/XUnity.ResourceRedirector.dll' = 'XUnity_ResourceRedirector'
+    'Feed and Grow_Data/Managed/XUnity.AutoTranslator.Plugin.Core.dll' = 'XUnity_AutoTranslator_Plugin_Core'
+    'Feed and Grow_Data/Managed/XUnity.AutoTranslator.Plugin.ExtProtocol.dll' = 'XUnity_AutoTranslator_Plugin_ExtProtocol'
+    'Feed and Grow_Data/Managed/Translators/BaiduTranslate.dll' = 'BaiduTranslate'
+    'Feed and Grow_Data/Managed/Translators/BingTranslate.dll' = 'BingTranslate'
+    'Feed and Grow_Data/Managed/Translators/BingLegitimateTranslate.dll' = 'BingTranslateLegitimate'
+    'Feed and Grow_Data/Managed/Translators/CustomTranslate.dll' = 'CustomTranslate'
+    'Feed and Grow_Data/Managed/Translators/GoogleTranslate.dll' = 'GoogleTranslate'
+    'Feed and Grow_Data/Managed/Translators/GoogleTranslateCompat.dll' = 'GoogleTranslateCompat'
+    'Feed and Grow_Data/Managed/Translators/DeepLTranslate.dll' = 'DeepLTranslate'
+    'Feed and Grow_Data/Managed/Translators/GoogleTranslateLegitimate.dll' = 'GoogleTranslateLegitimate'
+    'Feed and Grow_Data/Managed/Translators/LecPowerTranslator15.dll' = 'LecPowerTranslator15'
+    'Feed and Grow_Data/Managed/Translators/ezTransXP.dll' = 'ezTransXP'
+    'Feed and Grow_Data/Managed/Translators/WatsonTranslate.dll' = 'WatsonTranslate'
+    'Feed and Grow_Data/Managed/Translators/YandexTranslate.dll' = 'YandexTranslate'
+    'Feed and Grow_Data/Managed/Translators/PapagoTranslate.dll' = 'PapagoTranslate'
+    'Feed and Grow_Data/Managed/Translators/LingoCloudTranslate.dll' = 'LingoCloudTranslate'
+    'Feed and Grow_Data/Managed/Translators/FullNET/XUnity.AutoTranslator.Plugin.ExtProtocol.dll' = 'XUnity_AutoTranslator_Plugin_ExtProtocol'
+    'Feed and Grow_Data/Managed/Translators/FullNET/Lec.ExtProtocol.exe' = 'Lec_ExtProtocol'
+    'Feed and Grow_Data/Managed/Translators/FullNET/ezTransXP.ExtProtocol.exe' = 'ezTransXP_ExtProtocol'
+    'Feed and Grow_Data/Managed/Translators/FullNET/GoogleTranslateCompat.ExtProtocol.dll' = 'GoogleTranslateCompat_ExtProtocol'
+    'Feed and Grow_Data/Managed/Translators/FullNET/DeepLTranslate.ExtProtocol.dll' = 'DeepLTranslate_ExtProtocol'
+    'Feed and Grow_Data/Managed/Translators/FullNET/Common.ExtProtocol.dll' = 'Common_ExtProtocol'
+    'Feed and Grow_Data/Managed/Translators/FullNET/Http.ExtProtocol.dll' = 'Http_ExtProtocol'
+    'Feed and Grow_Data/Managed/Translators/FullNET/Common.ExtProtocol.Executor.exe' = 'Common_ExtProtocol_Executor'
+    'Feed and Grow_Data/Managed/Translators/FullNET/Newtonsoft.Json.dll' = 'Newtonsoft_Json'
+}
 
 $script:RequiredXUnityRelPaths = @(
     'ReiPatcher/ReiPatcher.exe',
@@ -436,8 +491,75 @@ function Backup-PreExistingTargets {
 function Ensure-MonoCecilLoaded {
     param([Parameter(Mandatory = $true)][string]$CecilDllPath)
     if (-not ([System.Management.Automation.PSTypeName]'Mono.Cecil.AssemblyDefinition').Type) {
-        Add-Type -Path $CecilDllPath
+        # Load from byte array so Managed/Mono.Cecil.dll is never locked on disk during rollback or uninstall.
+        $bytes = [System.IO.File]::ReadAllBytes($CecilDllPath)
+        [System.Reflection.Assembly]::Load($bytes) | Out-Null
     }
+}
+
+function Expand-XUnitySetupResources {
+    param(
+        [Parameter(Mandatory = $true)][string]$SetupExePath,
+        [Parameter(Mandatory = $true)][string]$GameDir
+    )
+
+    $exeBytes = [System.IO.File]::ReadAllBytes($SetupExePath)
+    $setupAsm = [System.Reflection.Assembly]::Load($exeBytes)
+    $stream = $setupAsm.GetManifestResourceStream('XUnity.AutoTranslator.Setup.Properties.Resources.resources')
+    if ($null -eq $stream) {
+        return $false
+    }
+
+    $resMap = @{}
+    $reader = New-Object System.Resources.ResourceReader($stream)
+    try {
+        $enumerator = $reader.GetEnumerator()
+        while ($enumerator.MoveNext()) {
+            $resMap[[string]$enumerator.Key] = $enumerator.Value
+        }
+    } finally {
+        $reader.Close()
+        $stream.Dispose()
+    }
+
+    foreach ($relPath in $script:XUnitySetupResourceMap.Keys) {
+        $resKey = $script:XUnitySetupResourceMap[$relPath]
+        if (-not $resMap.ContainsKey($resKey)) {
+            return $false
+        }
+    }
+
+    foreach ($relPath in $script:XUnitySetupResourceMap.Keys) {
+        $resKey = $script:XUnitySetupResourceMap[$relPath]
+        $payload = $resMap[$resKey]
+        if ($null -eq $payload -or -not ($payload -is [byte[]])) {
+            return $false
+        }
+        $dst = Join-GameRelPath -BaseDir $GameDir -RelPath $relPath
+        $dir = Split-Path -Parent $dst
+        if (-not (Test-Path -LiteralPath $dir)) {
+            New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        }
+        [System.IO.File]::WriteAllBytes($dst, $payload)
+    }
+
+    return $true
+}
+
+function Test-IsEmptyOrBomOnlyTextFile {
+    param([Parameter(Mandatory = $true)][string]$Path)
+    if (-not (Test-Path -LiteralPath $Path)) {
+        return $false
+    }
+    $bytes = [System.IO.File]::ReadAllBytes($Path)
+    if ($bytes.Length -eq 0) {
+        return $true
+    }
+    if ($bytes.Length -gt 4096) {
+        return $false
+    }
+    $text = [System.Text.Encoding]::UTF8.GetString($bytes).TrimStart([char]0xFEFF)
+    return [string]::IsNullOrWhiteSpace($text)
 }
 
 function Test-UnityEnginePatchedByXUnity {
@@ -795,22 +917,37 @@ function Invoke-ChinesePatchInstall {
                 $tempExtractDir = Join-Path ([System.IO.Path]::GetTempPath()) ('fg_reipatcher_' + [Guid]::NewGuid().ToString('N'))
                 New-Item -ItemType Directory -Force -Path $tempExtractDir | Out-Null
                 [System.IO.Compression.ZipFile]::ExtractToDirectory($zipToUse, $tempExtractDir)
-                Copy-Item -Path (Join-Path $tempExtractDir '*') -Destination $resolvedDir -Recurse -Force
 
-                $setupExe = Join-GameRelPath -BaseDir $resolvedDir -RelPath 'SetupReiPatcherAndAutoTranslator.exe'
-                if (-not (Test-Path -LiteralPath $setupExe)) {
+                $tempSetupExe = Join-Path $tempExtractDir 'SetupReiPatcherAndAutoTranslator.exe'
+                if (-not (Test-Path -LiteralPath $tempSetupExe)) {
                     throw 'SetupReiPatcherAndAutoTranslator.exe not found after extraction.'
                 }
-                Write-Host ''
-                Write-Host 'Running SetupReiPatcherAndAutoTranslator.exe (when it says "Setup completed", press any key to continue)...' -ForegroundColor Cyan
-                $proc = Start-Process -FilePath $setupExe -WorkingDirectory $resolvedDir -Wait -PassThru
-                if ($proc.ExitCode -ne 0) {
-                    throw "SetupReiPatcherAndAutoTranslator.exe exited with non-zero exit code $($proc.ExitCode)."
+
+                Write-Host 'Extracting official XUnity.AutoTranslator / ReiPatcher components (non-interactive)...' -ForegroundColor Cyan
+                $expandedSilently = $false
+                try {
+                    $expandedSilently = Expand-XUnitySetupResources -SetupExePath $tempSetupExe -GameDir $resolvedDir
+                } catch {
+                    $expandedSilently = $false
                 }
-                Remove-Item -LiteralPath $setupExe -Force -ErrorAction SilentlyContinue
-                # Remove ONLY the exact shortcut created by Setup if it did not already exist
-                if (-not $shortcutExistedBefore -and (Test-Path -LiteralPath $shortcutFull)) {
-                    Remove-Item -LiteralPath $shortcutFull -Force -ErrorAction SilentlyContinue
+
+                if (-not $expandedSilently) {
+                    if ($NonInteractive) {
+                        throw 'Failed to extract embedded resources from SetupReiPatcherAndAutoTranslator.exe in -NonInteractive mode.'
+                    }
+                    Copy-Item -Path (Join-Path $tempExtractDir '*') -Destination $resolvedDir -Recurse -Force
+                    $setupExe = Join-GameRelPath -BaseDir $resolvedDir -RelPath 'SetupReiPatcherAndAutoTranslator.exe'
+                    Write-Host ''
+                    Write-Host 'Running SetupReiPatcherAndAutoTranslator.exe (when it says "Setup completed", press any key to continue)...' -ForegroundColor Cyan
+                    $proc = Start-Process -FilePath $setupExe -WorkingDirectory $resolvedDir -Wait -PassThru
+                    if ($proc.ExitCode -ne 0) {
+                        throw "SetupReiPatcherAndAutoTranslator.exe exited with non-zero exit code $($proc.ExitCode)."
+                    }
+                    Remove-Item -LiteralPath $setupExe -Force -ErrorAction SilentlyContinue
+                    # Remove ONLY the exact shortcut created by Setup if it did not already exist
+                    if (-not $shortcutExistedBefore -and (Test-Path -LiteralPath $shortcutFull)) {
+                        Remove-Item -LiteralPath $shortcutFull -Force -ErrorAction SilentlyContinue
+                    }
                 }
             }
 
@@ -843,7 +980,7 @@ function Invoke-ChinesePatchInstall {
 
             $tempPatchIni = Join-Path $reiDir '_fg_cn_patch_only.ini'
             $iniLines = @(
-                '; Temporary patch-only configuration generated by FeedAndGrowFish-CN v2 installer',
+                '; Temporary patch-only configuration generated by FeedAndGrowFish-CN v3 installer',
                 '[ReiPatcher]',
                 'PatchesDir=Patches',
                 'AssembliesDir=..\Feed and Grow_Data\Managed',
@@ -858,7 +995,8 @@ function Invoke-ChinesePatchInstall {
             if ($StepOverrides.ContainsKey('InvokeReiPatcher')) {
                 & $StepOverrides['InvokeReiPatcher'] $reiExe $tempPatchIni $reiDir $unityPath
             } else {
-                $rpProc = Start-Process -FilePath $reiExe -ArgumentList @('-c', '_fg_cn_patch_only.ini') -WorkingDirectory $reiDir -Wait -PassThru -NoNewWindow
+                # Use -WindowStyle Hidden (not -NoNewWindow) so ReiPatcher gets a valid Win32 console handle in headless/redirected runs.
+                $rpProc = Start-Process -FilePath $reiExe -ArgumentList @('-c', '_fg_cn_patch_only.ini') -WorkingDirectory $reiDir -Wait -PassThru -WindowStyle Hidden
                 if ($rpProc.ExitCode -ne 0) {
                     throw "ReiPatcher.exe failed with exit code $($rpProc.ExitCode)."
                 }
@@ -1242,8 +1380,30 @@ function Invoke-ChinesePatchUninstall {
         $removedCount++
     }
 
+    # 2B. Clean up empty/BOM-only sidecar files auto-created by XUnity.AutoTranslator at first game launch
+    # (only if our installer created the zh-CN Text directory; non-empty user files are always preserved).
+    $createdDirsNormalized = @($manifest.createdDirs | Where-Object { -not [string]::IsNullOrEmpty($_) })
+    if ($createdDirsNormalized -contains 'AutoTranslator/Translation/zh-CN/Text') {
+        foreach ($sidecarRel in $script:XUnityRuntimeGeneratedSidecars) {
+            $sidecarFull = Join-GameRelPath -BaseDir $gameRoot -RelPath $sidecarRel
+            if ((Test-Path -LiteralPath $sidecarFull) -and (Test-IsEmptyOrBomOnlyTextFile -Path $sidecarFull)) {
+                Remove-Item -LiteralPath $sidecarFull -Force
+                $removedCount++
+            }
+        }
+    }
+
     # 3. Remove empty directories created by our installer (deepest first; non-empty dirs with user/other-MOD files stay intact!)
-    $sortedDirs = @($manifest.createdDirs | Where-Object { -not [string]::IsNullOrEmpty($_) } | Sort-Object { $_.Length } -Descending)
+    $dirCandidates = New-Object System.Collections.Generic.HashSet[string]([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($d in $createdDirsNormalized) {
+        [void]$dirCandidates.Add($d)
+    }
+    if ($createdDirsNormalized -contains 'AutoTranslator/Translation/zh-CN') {
+        foreach ($rtDir in $script:XUnityRuntimeGeneratedEmptyDirs) {
+            [void]$dirCandidates.Add($rtDir)
+        }
+    }
+    $sortedDirs = @($dirCandidates | Sort-Object { $_.Length } -Descending)
     foreach ($relDir in $sortedDirs) {
         $dirFull = Join-GameRelPath -BaseDir $gameRoot -RelPath $relDir
         if (Test-Path -LiteralPath $dirFull) {

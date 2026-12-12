@@ -1,8 +1,9 @@
 param(
-    [string]$Version = '2.0.0-rc.1',
+    [string]$Version = '3.0.0',
     [string]$GameTag = 'v0.14.3-3',
     [string]$PrebuiltDllPath = '',
-    [string]$OutDir = ''
+    [string]$OutDir = '',
+    [string]$SourceCommit = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -59,13 +60,15 @@ try {
         $runtimeMode = 'prebuilt-dll-included'
     }
 
-    $commitSha = 'unknown'
-    try {
-        $gitOut = & git -C $repoRoot rev-parse HEAD 2>$null
-        if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($gitOut)) {
-            $commitSha = $gitOut.Trim()
-        }
-    } catch { }
+    $commitSha = if (-not [string]::IsNullOrWhiteSpace($SourceCommit)) { $SourceCommit.Trim() } else { 'unknown' }
+    if ($commitSha -eq 'unknown') {
+        try {
+            $gitOut = & git -C $repoRoot rev-parse HEAD 2>$null
+            if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($gitOut)) {
+                $commitSha = $gitOut.Trim()
+            }
+        } catch { }
+    }
 
     $stagedFiles = @(Get-ChildItem -LiteralPath $stageDir -File -Recurse | Sort-Object FullName)
     $manifestLines = New-Object System.Collections.Generic.List[string]

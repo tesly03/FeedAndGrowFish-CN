@@ -1,4 +1,4 @@
-# Cross-platform automated test suite for v2 installer, uninstaller, and packager.
+# Cross-platform automated test suite for v3 installer, uninstaller, and packager.
 # Runs under both Windows PowerShell 5.1 and PowerShell 7+.
 
 $ErrorActionPreference = 'Stop'
@@ -126,14 +126,14 @@ function New-MockStepOverrides {
         }
         DeployRuntime          = {
             param($gDir, $targetDll)
-            Write-Utf8NoBom -Path $targetDll -Content 'MOCK_RUNTIME_V2_0_0_0'
+            Write-Utf8NoBom -Path $targetDll -Content 'MOCK_RUNTIME_V3_0_0_0'
         }
         InjectBootstrap        = {
             param($aPath, $rtPath, $cPath)
             $old = [System.IO.File]::ReadAllText($aPath, [System.Text.Encoding]::UTF8)
-            if ($old -notmatch 'BOOTSTRAP_V2') {
-                Write-Utf8NoBom -Path $aPath -Content ($old + '|BOOTSTRAP_V2')
-                return 'Injected(2.0.0.0)'
+            if ($old -notmatch 'BOOTSTRAP_V3') {
+                Write-Utf8NoBom -Path $aPath -Content ($old + '|BOOTSTRAP_V3')
+                return 'Injected(3.0.0.0)'
             }
             return 'AlreadyInjected'
         }
@@ -209,6 +209,7 @@ Invoke-TestCase 'Clean install applies ReiPatcher, writes manifest, and uninstal
 
         $manifest = Invoke-ChinesePatchInstall -PackageRoot $repoRoot -ScriptsRoot $scriptsRoot -GameDir $gameDir -XUnityZipPath $zip -NonInteractive -Force -StepOverrides $overrides
         Assert-Equal $manifest.manifestVersion 2 'Manifest version must be 2'
+        Assert-Equal $manifest.patchVersion '3.0.0' 'Patch version must be 3.0.0'
         Assert-True (Test-Path -LiteralPath (Join-GameRelPath -BaseDir $gameDir -RelPath 'Feed and Grow_Data/Managed/FeedGrowChineseRuntime.dll')) 'Runtime deployed'
         Assert-True (Test-Path -LiteralPath (Join-GameRelPath -BaseDir $gameDir -RelPath 'AutoTranslator/Translation/zh-CN/Text/Interface.txt')) 'Interface.txt deployed'
         Assert-True (Test-Path -LiteralPath (Join-GameRelPath -BaseDir $gameDir -RelPath 'ReiPatcher/ReiPatcher.exe')) 'ReiPatcher deployed'
@@ -457,8 +458,8 @@ if (Test-Path -LiteralPath (Join-Path $repoRoot 'CHANGELOG.md')) {
     Invoke-TestCase 'Package-Release.ps1 creates release zip with verified SHA256SUMS.txt' {
         $outDir = Join-Path ([System.IO.Path]::GetTempPath()) ('fg_pkg_out_' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
         try {
-            & (Join-Path $scriptsRoot 'Package-Release.ps1') -Version '2.0.0-rc.1' -GameTag 'v0.14.3-3' -OutDir $outDir | Out-Null
-            $zipPath = Join-Path $outDir 'FeedAndGrowFish-CN-v2.0.0-rc.1-game-v0.14.3-3.zip'
+            & (Join-Path $scriptsRoot 'Package-Release.ps1') -Version '3.0.0' -GameTag 'v0.14.3-3' -OutDir $outDir -SourceCommit 'testcommitsha' | Out-Null
+            $zipPath = Join-Path $outDir 'FeedAndGrowFish-CN-v3.0.0-game-v0.14.3-3.zip'
             $sumsPath = Join-Path $outDir 'SHA256SUMS.txt'
             Assert-True (Test-Path -LiteralPath $zipPath) 'Release zip created'
             Assert-True (Test-Path -LiteralPath $sumsPath) 'SHA256SUMS.txt created'
@@ -468,6 +469,67 @@ if (Test-Path -LiteralPath (Join-Path $repoRoot 'CHANGELOG.md')) {
         } finally {
             Remove-Item -LiteralPath $outDir -Recurse -Force -ErrorAction SilentlyContinue
         }
+    }
+}
+
+# 14. v3 XUnity runtime-generated empty BOM sidecar cleanup on uninstall
+Invoke-TestCase 'Uninstall removes XUnity runtime-generated empty BOM sidecars and preserves non-empty user rules' {
+    $gameDir = New-MockGameDir -Tag 'sidecars'
+    $zip = New-MockXUnityZip -Payload 'SIDECAR_XUNITY'
+    try {
+        $zipSha = Get-FileSha256Upper -Path $zip
+        $overrides = New-MockStepOverrides -ExpectedZipSha $zipSha
+        Invoke-ChinesePatchInstall -PackageRoot $repoRoot -ScriptsRoot $scriptsRoot -GameDir $gameDir -XUnityZipPath $zip -NonInteractive -Force -StepOverrides $overrides | Out-Null
+
+        # Simulate XUnity creating 3-byte UTF-8 BOM empty files and empty Texture dir at first game launch
+        $bomBytes = [byte[]](0xEF, 0xBB, 0xBF)
+        foreach ($rel in $script:XUnityRuntimeGeneratedSidecars) {
+            $full = Join-GameRelPath -BaseDir $gameDir -RelPath $rel
+            [System.IO.File]::WriteAllBytes($full, $bomBytes)
+        }
+        New-Item -ItemType Directory -Force -Path (Join-GameRelPath -BaseDir $gameDir -RelPath 'AutoTranslator/Translation/zh-CN/Texture') | Out-Null
+
+        $backupRoot = Join-GameRelPath -BaseDir $gameDir -RelPath 'ChinesePatchBackup'
+        Invoke-ChinesePatchUninstall -BackupRoot $backupRoot -SkipProcessCheck | Out-Null
+        Assert-True (-not (Test-Path -LiteralPath (Join-GameRelPath -BaseDir $gameDir -RelPath 'AutoTranslator'))) 'Empty BOM sidecars removed so AutoTranslator dir collapses cleanly'
+
+        # Now test again when user actually wrote a custom rule in _Substitutions.txt
+        Invoke-ChinesePatchInstall -PackageRoot $repoRoot -ScriptsRoot $scriptsRoot -GameDir $gameDir -XUnityZipPath $zip -NonInteractive -Force -StepOverrides $overrides | Out-Null
+        $subPath = Join-GameRelPath -BaseDir $gameDir -RelPath 'AutoTranslator/Translation/zh-CN/Text/_Substitutions.txt'
+        $prePath = Join-GameRelPath -BaseDir $gameDir -RelPath 'AutoTranslator/Translation/zh-CN/Text/_Preprocessors.txt'
+        [System.IO.File]::WriteAllBytes($prePath, $bomBytes)
+        Write-Utf8NoBom -Path $subPath -Content 'Foo=Bar'
+
+        Invoke-ChinesePatchUninstall -BackupRoot $backupRoot -SkipProcessCheck | Out-Null
+        Assert-True (-not (Test-Path -LiteralPath $prePath)) 'Empty _Preprocessors.txt removed'
+        Assert-True (Test-Path -LiteralPath $subPath) 'Non-empty user _Substitutions.txt preserved'
+        Assert-Equal ([System.IO.File]::ReadAllText($subPath)) 'Foo=Bar' 'User _Substitutions.txt content intact'
+    } finally {
+        Remove-Item -LiteralPath $gameDir -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
+    }
+}
+
+# 15. v3 Test-IsEmptyOrBomOnlyTextFile edge cases
+Invoke-TestCase 'Test-IsEmptyOrBomOnlyTextFile distinguishes BOM/empty vs real content' {
+    $tmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ('fg_bom_' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+    New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
+    try {
+        $fEmpty = Join-Path $tmpDir 'empty.txt'
+        $fBom = Join-Path $tmpDir 'bom.txt'
+        $fSpace = Join-Path $tmpDir 'space.txt'
+        $fReal = Join-Path $tmpDir 'real.txt'
+        [System.IO.File]::WriteAllBytes($fEmpty, [byte[]]@())
+        [System.IO.File]::WriteAllBytes($fBom, [byte[]](0xEF, 0xBB, 0xBF))
+        [System.IO.File]::WriteAllBytes($fSpace, [byte[]](0xEF, 0xBB, 0xBF, 0x0D, 0x0A, 0x20))
+        Write-Utf8NoBom -Path $fReal -Content 'A=B'
+
+        Assert-True (Test-IsEmptyOrBomOnlyTextFile -Path $fEmpty) '0-byte file is empty'
+        Assert-True (Test-IsEmptyOrBomOnlyTextFile -Path $fBom) '3-byte UTF-8 BOM is empty'
+        Assert-True (Test-IsEmptyOrBomOnlyTextFile -Path $fSpace) 'BOM+whitespace is empty'
+        Assert-True (-not (Test-IsEmptyOrBomOnlyTextFile -Path $fReal)) 'Real text is not empty'
+    } finally {
+        Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
 

@@ -12,8 +12,8 @@ using UnityEngine.SceneManagement;
 
 [assembly: AssemblyTitle("FeedGrowChineseRuntime")]
 [assembly: AssemblyDescription("Offline Simplified Chinese runtime overlay for Feed and Grow: Fish")]
-[assembly: AssemblyVersion("2.0.0.0")]
-[assembly: AssemblyFileVersion("2.0.0.0")]
+[assembly: AssemblyVersion("3.0.0.0")]
+[assembly: AssemblyFileVersion("3.0.0.0")]
 [assembly: InternalsVisibleTo("RuntimeTests")]
 
 public sealed class FeedGrowChineseRuntime : MonoBehaviour
@@ -34,6 +34,8 @@ public sealed class FeedGrowChineseRuntime : MonoBehaviour
     private const float ScanIntervalSeconds = 0.15f;
     private const float HotReloadCheckIntervalSeconds = 2.0f;
     private const int MaxDynamicCacheEntries = 1024;
+    private const float MinChineseFontScale = 0.5f;
+    private const float MaxChineseFontScale = 1.8f;
     private const string OverlayChildName = "__CN_Text";
 
     private static readonly float[] HarmonyRetryDelays =
@@ -120,6 +122,7 @@ public sealed class FeedGrowChineseRuntime : MonoBehaviour
     private string configuredFontName;
     private bool reloadOnFileChange = true;
     private bool logMissingTranslations;
+    private float chineseFontScale = 1.0f;
     private long lastDictionaryStamp;
     private int lastDictionaryFileCount;
     private float nextHotReloadCheckTime;
@@ -129,6 +132,8 @@ public sealed class FeedGrowChineseRuntime : MonoBehaviour
     private static readonly Regex WhitespaceRunRegex = new Regex(@"\s+", RegexOptions.Compiled);
     private static readonly Regex AchievementUnlockedRegex = new Regex(@"^Achievement '(.+)' unlocked!$", RegexOptions.Compiled);
     private static readonly Regex RequiresAchievementRegex = new Regex(@"^Requires achievement:\n([^:\n]+): (.+)$", RegexOptions.Compiled | RegexOptions.Singleline);
+    private static readonly Regex NumericOrUnitStatRegex = new Regex(@"^[+\-]?\d+(?:[.,]\d+)?(?:\s*(?:%|°/s|m/s|%/s|/s|kg|g|m|s|x|hz|fps))?$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex ResolutionTokenRegex = new Regex(@"^\d{3,5}\s*[xX×]\s*\d{3,5}(?:\s*@\s*\d{2,4}\s*Hz)?$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     private static readonly string NoStartPunctuation = "，。！？；：、）》」】”’,.!?;:)]}%>";
     private static readonly string NoEndPunctuation = "（《「【“‘([{";
@@ -175,7 +180,10 @@ public sealed class FeedGrowChineseRuntime : MonoBehaviour
             nextHotReloadCheckTime = Time.unscaledTime + HotReloadCheckIntervalSeconds;
             initialized = true;
             lastSceneIndex = SceneManager.GetActiveScene().buildIndex;
-            Debug.Log("Chinese patch v2 initialized with " + translations.Count + " exact translations and " + regexTranslations.Count + " regex translations. Font: " + (chineseFont == null ? "missing" : chineseFont.name));
+            string scaleSuffix = Mathf.Abs(chineseFontScale - 1.0f) > 0.001f
+                ? (" Scale: " + chineseFontScale.ToString("0.00", CultureInfo.InvariantCulture))
+                : string.Empty;
+            Debug.Log("Chinese patch v3 initialized with " + translations.Count + " exact translations and " + regexTranslations.Count + " regex translations. Font: " + (chineseFont == null ? "missing" : chineseFont.name) + scaleSuffix);
             StartCoroutine(HarmonyPatchLoop());
             StartCoroutine(ScanLoop());
         }
@@ -185,11 +193,34 @@ public sealed class FeedGrowChineseRuntime : MonoBehaviour
         }
     }
 
-    private void LoadRuntimeConfig(string configPath)
+    internal float ChineseFontScale
+    {
+        get { return chineseFontScale; }
+    }
+
+    internal static float ClampChineseFontScale(float value)
+    {
+        if (float.IsNaN(value) || float.IsInfinity(value))
+        {
+            return 1.0f;
+        }
+        if (value < MinChineseFontScale)
+        {
+            return MinChineseFontScale;
+        }
+        if (value > MaxChineseFontScale)
+        {
+            return MaxChineseFontScale;
+        }
+        return value;
+    }
+
+    internal void LoadRuntimeConfig(string configPath)
     {
         configuredFontName = null;
         reloadOnFileChange = true;
         logMissingTranslations = false;
+        chineseFontScale = 1.0f;
 
         if (string.IsNullOrEmpty(configPath) || !File.Exists(configPath))
         {
@@ -250,6 +281,14 @@ public sealed class FeedGrowChineseRuntime : MonoBehaviour
                         if (bool.TryParse(val, out parsed))
                         {
                             logMissingTranslations = parsed;
+                        }
+                    }
+                    else if (string.Equals(key, "ChineseFontScale", StringComparison.OrdinalIgnoreCase))
+                    {
+                        float parsedScale;
+                        if (float.TryParse(val, NumberStyles.Float, CultureInfo.InvariantCulture, out parsedScale))
+                        {
+                            chineseFontScale = ClampChineseFontScale(parsedScale);
                         }
                     }
                 }
@@ -910,7 +949,7 @@ public sealed class FeedGrowChineseRuntime : MonoBehaviour
                 if (logMissingTranslations && !string.IsNullOrEmpty(current) && loggedMissingTexts.Count < 512)
                 {
                     string norm = NormalizeNewlines(current).Trim();
-                    if (norm.Length > 0 && !loggedMissingTexts.Contains(norm))
+                    if (norm.Length > 0 && !IsNonTranslatableNumericOrSymbol(norm) && !loggedMissingTexts.Contains(norm))
                     {
                         loggedMissingTexts.Add(norm);
                         Debug.Log("[ChinesePatch Missing] " + norm.Replace("\n", "\\n"));
@@ -931,7 +970,40 @@ public sealed class FeedGrowChineseRuntime : MonoBehaviour
     internal static bool IsAllowedTextInputPlaceholder(string text)
     {
         string trimmed = (text ?? string.Empty).Trim();
-        return string.Equals(trimmed, "Player name", StringComparison.Ordinal);
+        return string.Equals(trimmed, "Player name", StringComparison.Ordinal)
+            || string.Equals(trimmed, "a preset name...", StringComparison.Ordinal);
+    }
+
+    internal static bool IsNonTranslatableNumericOrSymbol(string text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return true;
+        }
+        string trimmed = text.Trim();
+        if (trimmed.Length == 0)
+        {
+            return true;
+        }
+        bool hasLetter = false;
+        for (int i = 0; i < trimmed.Length; i++)
+        {
+            char c = trimmed[i];
+            if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'))
+            {
+                hasLetter = true;
+                break;
+            }
+        }
+        if (!hasLetter)
+        {
+            return true;
+        }
+        if (NumericOrUnitStatRegex.IsMatch(trimmed) || ResolutionTokenRegex.IsMatch(trimmed))
+        {
+            return true;
+        }
+        return false;
     }
 
     private string TranslateForSource(tk2dTextMesh source, string text)
@@ -972,6 +1044,12 @@ public sealed class FeedGrowChineseRuntime : MonoBehaviour
         if (dynamicCache.TryGetValue(rawText, out cached))
         {
             return cached;
+        }
+
+        // Fast path: skip regex evaluation and cache churn for dynamic FPS / numeric / unit-stat values.
+        if (IsNonTranslatableNumericOrSymbol(rawText))
+        {
+            return rawText;
         }
 
         string result = TranslateCore(rawText);
@@ -1244,7 +1322,7 @@ public sealed class FeedGrowChineseRuntime : MonoBehaviour
         if (srcScaleY <= 0.0001f) srcScaleY = 0.3f;
         if (srcScaleX <= 0.0001f) srcScaleX = srcScaleY;
 
-        float targetEmHeight = tkCapHeight * srcScaleY * OpticalCapRatio;
+        float targetEmHeight = tkCapHeight * srcScaleY * OpticalCapRatio * chineseFontScale;
         float uniformScale = targetEmHeight / ChineseEmLocalHeight;
         if (uniformScale <= 0.0001f || float.IsNaN(uniformScale) || float.IsInfinity(uniformScale))
         {
@@ -1645,7 +1723,7 @@ public sealed class FeedGrowChineseRuntime : MonoBehaviour
         }
     }
 
-    private static bool BoundsFittingPrefix(Assets.Code.GameLogic.UI.BoundsFittingSlicedSprite __instance)
+    internal static bool BoundsFittingPrefix(Assets.Code.GameLogic.UI.BoundsFittingSlicedSprite __instance)
     {
         if (__instance == null || __instance.TargetContainer == null)
         {
@@ -1653,13 +1731,13 @@ public sealed class FeedGrowChineseRuntime : MonoBehaviour
         }
 
         Renderer[] renderers = __instance.TargetContainer.GetComponentsInChildren<Renderer>();
-        if (renderers == null || renderers.Length == 0)
+        if (renderers == null || renderers.Length == 0 || renderers[0] == null)
         {
-            return true;
+            return false;
         }
 
         // Only take over bounds calculation if this container contains a Chinese overlay
-        // or a null-mesh renderer that would throw NullReferenceException in the original method.
+        // or an enabled Renderer without a MeshFilter (which would throw NullReferenceException in the original method).
         bool needsCustomBounds = false;
         for (int i = 0; i < renderers.Length; i++)
         {
@@ -1676,7 +1754,7 @@ public sealed class FeedGrowChineseRuntime : MonoBehaviour
             if (r.enabled)
             {
                 MeshFilter mf = r.GetComponent<MeshFilter>();
-                if (mf != null && mf.sharedMesh == null)
+                if (mf == null)
                 {
                     needsCustomBounds = true;
                     break;
@@ -1733,15 +1811,7 @@ public sealed class FeedGrowChineseRuntime : MonoBehaviour
 
         if (!object.ReferenceEquals(boundsSetMethod, null))
         {
-            if (hasBounds)
-            {
-                boundsSetMethod.Invoke(__instance, new object[] { combined });
-            }
-            else
-            {
-                Bounds empty = new Bounds(__instance.TargetContainer.transform.position, Vector3.zero);
-                boundsSetMethod.Invoke(__instance, new object[] { empty });
-            }
+            boundsSetMethod.Invoke(__instance, new object[] { hasBounds ? combined : new Bounds() });
         }
         return false;
     }

@@ -1,5 +1,35 @@
 # 更新日志（Changelog）
 
+## v3.0.0（2026-12-12，Steam 实机全量验收正式版）
+
+本版本在真实 Windows + Steam 正版《Feed and Grow: Fish》（`early access - v. 0.14.3/3`，Unity `5.4.6f3`）环境中完成了 `v2.0.0-rc.1` 的全流程实机验收，定位并修复了 5 项仅在实机环境下暴露的安装/回滚/卸载/运行库关键缺陷，优化了运行库过滤与自定义缩放能力，并完成全地图/模式高清实机验证与预编译正式发布。
+
+### 安装、回滚与卸载（实机发现并修复的关键问题）
+- **真正静默、零阻塞提取 XUnity / ReiPatcher 官方组件**：实机验证发现 `SetupReiPatcherAndAutoTranslator.exe` 末尾无条件调用 `Console.ReadKey()`，导致 `v2.0.0-rc.1` 在 `-NonInteractive` 或重定向终端下永久挂起。v3.0.0 在强制校验官方压缩包 SHA-256 后，直接从内存读取内嵌 `.resources` 精确解出全部 41 个官方组件（保持 `ReiPatcher/Mono.Cecil.dll` 与 `Managed/Mono.Cecil.dll` 的双版本区分），彻底消除弹窗、按键阻塞与多余 `.lnk` 快捷方式（若未来遇到结构变化且为交互模式仍自动降级运行原 Setup）。
+- **修复 `ReiPatcher.exe` 在无控制台句柄环境下的崩溃（退出码 `-532459699`）**：将 `Start-Process ... -NoNewWindow` 改为 `-WindowStyle Hidden`，确保 `ReiPatcher.exe` 获得有效隐藏控制台缓冲区，在交互 CMD、PowerShell 及自动化静默安装中均稳定返回退出码 `0`。
+- **修复回滚时 `Managed/Mono.Cecil.dll` 被安装进程自身锁定的问题**：将 `Ensure-MonoCecilLoaded` 由 `Add-Type -Path` 改为内存字节数组加载（`Assembly.Load(byte[])`），确保失败回滚或同会话卸载可 100% 干净移除 `Mono.Cecil.dll`。
+- **修复卸载后残留 XUnity 首次启动自动生成的空白文件与空目录**：实机测试确认游戏首次启动时 XUnity 会自动生成 3 个仅含 UTF-8 BOM 的空白文件（`_Postprocessors.txt`、`_Preprocessors.txt`、`_Substitutions.txt`）及空目录 `AutoTranslator/Translation/zh-CN/Texture`。v3.0.0 卸载器在确认属于本补丁新建的 `zh-CN` 目录后，会自动清理仅含 BOM/空白的占位文件及空运行时目录，同时严格保留任何含用户自定义规则的文件与其他 MOD 目录。
+- **打包脚本增强**：`scripts/Package-Release.ps1` 默认版本升级至 `3.0.0`，新增可选 `-SourceCommit` 参数，便于无 `git` 环境的构建机在 `BUILD_INFO.txt` 中写入准确提交哈希。
+
+### C# 运行库（`FeedGrowChineseRuntime.cs` v3.0.0.0）
+- **修复 `BoundsFittingPrefix` 中 `MeshFilter` 空值判断反转**：修正 `v2.0.0-rc.1` 将触发条件误写为 `mf != null && mf.sharedMesh == null` 的缺陷；核对原版 `Assembly-CSharp.dll` IL 后改为精确检测 `mf == null` 及 `__CN_Text`，并还原原版空容器/无有效边界行为。
+- **新增非文本噪声过滤与动态缓存保护**：新增 `IsNonTranslatableNumericOrSymbol`，自动跳过纯数字、实时 FPS、百分比、单符号、分辨率（如 `720 x 400 @ 60Hz`）及数值单位（如 `18m/s`、`360°/s`、`0.14KG`、`-9%/s`、`+2.5m/s`、`0.8/s`），避免动态数值冲刷 `dynamicCache` 并彻底消除开启 `LogMissingTk2dTranslations=True` 时的数百条数字刷屏。
+- **新增可配置字体缩放比例**：在 `AutoTranslator/Config.ini` 的 `[Behaviour]` 中新增可选 `ChineseFontScale`（安全钳制在 `0.5`–`1.8`，默认 `1.0`），方便高分屏或小屏玩家按需微调中文尺寸。
+- **扩展输入框占位符白名单**：除 `Player name` 外新增服务器预设名占位符 `a preset name...` 的安全汉化与输入自动还原。
+
+### 词典、截图与实机验收结果
+- 全量静态核查并补充 4 条界面遗漏词条（`Error`、`New override`、`a preset name...`、`Quest panel`），总计 **756 条**（729 条精确 + 27 条正则，0 重复、0 报错）。
+- Steam 实机全量验收通过：
+  - 纯净游戏三文件 SHA-256 校验与 `-NonInteractive` 无干预端到端安装；
+  - 正式版运行库初始化日志零异常（`Chinese patch v3 initialized with 729 exact translations and 27 regex translations. Font: Microsoft YaHei`、`BoundsFittingSlicedSprite.RecalculateBounds guarded successfully.`）；
+  - `UserCustom.txt` 2 秒实时热重载（写入即时生效、删除即时还原）；
+  - 图像设置 `LOD` `?` 提示框 `\=` 修复、操作/显示/声音设置、全部 22 项成就提示、河流/沼泽/珊瑚礁/大海四张地图生存卡片与死斗选鱼/技能提示、螃蟹狂潮、观战/拍照模式及重生就绪提示实机核验，`LogMissingTk2dTranslations=True` 零噪声输出；
+  - 真实启动后一键卸载 100% 恢复原版程序集并零残留清理 `AutoTranslator/` 与 `ReiPatcher/`，同时完整保留模拟第三方 MOD 与用户修改；
+  - 更新 `docs/images/*.png` 全部 6 张 v3.0.0 高清实机截图；
+  - 自动化测试全部通过：词典校验 `756/756`、Python `7/7`、PowerShell `15/15`、C# `RuntimeTests` `2564` 项断言。
+
+---
+
 ## v2.0.0-rc.1（2026-12-11，候选版 / 待 Windows 实机验收）
 
 本版本重点重写了安装/卸载工程、补齐 ReiPatcher 完整补丁流程与供应链校验、修复词典解析漏洞、优化 C# 运行库稳定性与性能，并引入跨平台（Linux + Windows PowerShell 5.1 + `.NET 4.x csc.exe`）自动化测试与 CI。
